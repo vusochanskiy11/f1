@@ -1,0 +1,64 @@
+@* Like a real photo-finish image, the horizontal axis is time: each car's nose sits at its gap to the winner. *@
+
+<svg width="0" height="0" class="defs" aria-hidden="true">
+    <symbol id="car" viewBox="0 0 64 16">
+        <path d="M0 11.5 16 8.5 24 8l3-3.5h5L34 2h4l1.500 2.500 13 2.500V1h8v7l-3 3.500z" fill="currentColor" />
+        <circle cx="14" cy="11.500" r="4.300" /><circle cx="51" cy="11.200" r="4.800" />
+    </symbol>
+</svg>
+
+<div class="finishes" data-scale="shared">
+    @foreach (var (race, i) in Races.Select((r, i) => (r, i)))
+    {
+        var own = OwnMax(race);
+        <article class="finish s@(i + 1)" style="--shared:@_shared;--own:@own">
+            <header>
+                <h3>@race.Label</h3>
+                <p>@Caption(race)</p>
+            </header>
+            <div class="strip">
+                @foreach (var (set, max) in new[] { ("shared", _shared), ("own", own) })
+                {
+                    <div class="ticks @set" aria-hidden="true">
+                        @foreach (var t in Svg.Ticks(max))
+                        {
+                            <i style="--g:@t"><span>@Tick(t)</span></i>
+                        }
+                    </div>
+                }
+                <ol>
+                    @foreach (var f in race.Finishers)
+                    {
+                        <li class="@(f.GapMs is null ? "off" : null)" style="--g:@(f.GapMs?.ToString(CultureInfo.InvariantCulture) ?? "var(--max)")">
+                            <svg aria-hidden="true"><use href="#car" /></svg>
+                            <span><b>@(f.Position == 1 ? "Winner" : f.GapText)</b> <span class="full">@f.Name</span><abbr title="@f.Name">@f.Code</abbr></span>
+                        </li>
+                    }
+                </ol>
+            </div>
+        </article>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SeasonRace> Races { get; set; } = [];
+
+    private long _shared;
+
+    protected override void OnParametersSet() => _shared = Races.Max(OwnMax);
+
+    private static long OwnMax(SeasonRace race) => race.Finishers.Max(f => f.GapMs) is { } max and > 0 ? max : 1000;
+
+    private static string Caption(SeasonRace race)
+    {
+        var f = race.Finishers;
+        var parts = new List<string>();
+        if (f.Count > 1 && f[1].IntervalMs is { } first) parts.Add($"P1 to P2 {Seconds(first)}");
+        if (f.Count > 2 && f[2].IntervalMs is { } second) parts.Add($"P2 to P3 {Seconds(second)}");
+        return parts.Count > 0 ? string.Join(", ", parts) : "Second place was not on the winner's lap";
+    }
+
+    private static string Seconds(long ms) => LapTime.Format(ms) + (ms < 60_000 ? " s" : "");
+
+    private static string Tick(long ms) => (ms / 1000.0).ToString("0.###", CultureInfo.InvariantCulture) + " s";
+}

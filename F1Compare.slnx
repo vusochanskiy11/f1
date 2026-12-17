@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/F1Compare.Core/F1Compare.Core.csproj" />
+    <Project Path="src/F1Compare.Infrastructure/F1Compare.Infrastructure.csproj" />
+    <Project Path="src/F1Compare.Web/F1Compare.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/F1Compare.Tests/F1Compare.Tests.csproj" />
+  </Folder>
+</Solution>

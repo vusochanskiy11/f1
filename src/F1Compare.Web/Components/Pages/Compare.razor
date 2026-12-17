@@ -1,0 +1,198 @@
+@page "/compare"
+@inject CircuitCatalog Catalog
+@inject RaceStore Store
+@inject NavigationManager Nav
+
+@if (_circuit is null)
+{
+    return;
+}
+
+<PageTitle>@_title</PageTitle>
+
+<section class="band hero compact">
+    <div class="hero-text">
+        <p><a href="/tracks/@_circuit.Slug">Change races</a></p>
+        <h1>@_title</h1>
+        @if (_comparison is not null)
+        {
+            <p>@Finding(_comparison.Races)</p>
+            <button type="button" class="on-red" id="save" data-title="@_title">Save comparison</button>
+        }
+    </div>
+</section>
+<div class="kerb" aria-hidden="true"></div>
+
+@if (_error is not null)
+{
+    <section class="band plain">
+        <h2>@_error</h2>
+        <p><a href="/tracks/@_circuit.Slug">Choose races at @_circuit.Name</a></p>
+    </section>
+}
+else if (_comparison is null)
+{
+    <section class="band plain" id="download" data-url="/api/sync?track=@_circuit.Slug&years=@_years">
+        <h2>Downloading race data</h2>
+        <p>Each race is downloaded once, then kept on this server. Allow up to a minute for each race, because the data services limit how fast it can be fetched.</p>
+        <ul class="downloads">
+            @foreach (var r in _missing)
+            {
+                <li data-race="@r.Id"><b>@r.Season</b><progress max="100" value="0"></progress><span>Waiting</span></li>
+            }
+        </ul>
+        <p id="download-error" role="alert" hidden></p>
+        <noscript><p>This step needs JavaScript.</p></noscript>
+    </section>
+}
+else
+{
+    var races = _comparison.Races;
+    <section class="band asphalt">
+        <div class="head">
+            <h2>Photo finish</h2>
+            <fieldset class="seg" id="finish-scale">
+                <legend>Scale</legend>
+                <label><input type="radio" name="scale" value="shared" checked /><span>Same for all</span></label>
+                <label><input type="radio" name="scale" value="own" /><span>Fit each race</span></label>
+            </fieldset>
+        </div>
+        <PhotoFinish Races="races" />
+        <p class="note">Gaps are the official classified times, so they include any time penalties.</p>
+    </section>
+
+    <section class="band">
+        <h2>Race figures</h2>
+        <table class="stack figures">
+            <thead>
+                <tr><th>Race</th><th>Winner</th><th>Race time</th><th>Winner's typical lap</th><th>Field's typical lap</th><th>Fastest lap</th><th>Pit stops</th><th>Slowed laps</th><th>Last lead change</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var (r, i) in races.Select((r, i) => (r, i)))
+                {
+                    var f = r.Figures;
+                    <tr>
+                        <th scope="row"><i class="dot s@(i + 1)"></i>@r.Label</th>
+                        <td data-l="Winner"><b>@r.Finishers[0].Name</b> <small>@r.Finishers[0].Team, @(r.Finishers[0].Grid > 0 ? $"started P{r.Finishers[0].Grid}" : "pit lane start")</small></td>
+                        <td data-l="Race time">@Time(f.WinnerTimeMs) <small>@r.Laps laps</small></td>
+                        <td data-l="Winner's typical lap">@Time(f.WinnerMedianMs)</td>
+                        <td data-l="Field's typical lap">@Time(f.FieldMedianMs)</td>
+                        <td data-l="Fastest lap">@Time(f.FastestLapMs) <small>@f.FastestLapBy</small></td>
+                        <td data-l="Pit stops">@(f.PitStops?.ToString() ?? "–") <small>@(f.MedianStopMs is { } stop ? $"typically {LapTime.Format(stop)} s" : "")</small></td>
+                        <td data-l="Slowed laps">@(r.Coverage.Laps ? f.NeutralisedLaps : "–") <small>@(r.Coverage.Laps && !r.Coverage.OfficialNeutralisations ? "estimated" : "")</small></td>
+                        <td data-l="Last lead change">@(r.LastLeadChange is { } c ? $"Lap {c.Lap} of {c.TotalLaps}" : r.Coverage.Laps ? "None" : "–") <small>@(r.LastLeadChange is null ? "" : $"{r.LeadTakenBy} from {r.LeadTakenFrom}")</small></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <p class="note">A typical lap is the median, leaving out lap 1, pit laps and slowed laps. Pit stop times cover the whole pit lane.</p>
+        @if (races.Any(r => r.Coverage.OpenF1Failed))
+        {
+            <p class="note">Tyres and sectors could not be loaded for @string.Join(", ", races.Where(r => r.Coverage.OpenF1Failed).Select(r => r.Label)). The app tries again each day.</p>
+        }
+    </section>
+
+    @if (races.Any(r => r.Coverage.Laps))
+    {
+        <section class="band tint">
+            <div class="head">
+                <h2>Race trace</h2>
+                <label>Show
+                    <select id="trace-mode">
+                        @if (races.Count(r => r.Coverage.Laps) > 1)
+                        {
+                            <option value="winners">Winners, race against race</option>
+                        }
+                        @foreach (var r in races.Where(r => r.Coverage.Laps))
+                        {
+                            <option value="@r.Token">Top five in @r.Label</option>
+                        }
+                    </select>
+                </label>
+                <label>Measure against <select id="trace-ref"></select></label>
+            </div>
+            <p class="note" id="trace-note"></p>
+            <div class="chart" id="trace"></div>
+        </section>
+
+        <section class="band">
+            <div class="head">
+                <h2>Lap by lap pace</h2>
+                <fieldset class="seg" id="pace-who">
+                    <legend>Laps of</legend>
+                    <label><input type="radio" name="who" value="winnerPace" checked /><span>Winner</span></label>
+                    <label><input type="radio" name="who" value="fieldPace" /><span>Field median</span></label>
+                </fieldset>
+                <label class="check"><input type="checkbox" id="pace-all" /> Show pit and slowed laps</label>
+            </div>
+            <div class="chart" id="pace"></div>
+            <p class="note" id="pace-note" hidden>Laps stopped by a red flag are too long to draw here. The table lists them.</p>
+            <details><summary>Lap times as a table</summary><div class="scroll" id="pace-table"></div></details>
+        </section>
+    }
+    else
+    {
+        <section class="band tint plain"><h2>No lap times for these races</h2><p>Lap times are recorded from 1996, so race trace and pace are not available here.</p></section>
+    }
+
+    <section class="band tint">
+        <h2>Tyres and pit stops, top five</h2>
+        <StintBars Races="races" />
+    </section>
+
+    <section class="band">
+        <h2>Track layout and sectors</h2>
+        <LayoutOverlay Circuit="_circuit" Races="races" />
+    </section>
+
+    <script type="application/json" id="comparison">@((MarkupString)JsonSerializer.Serialize(_comparison, JsonSerializerOptions.Web))</script>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "track")] private string? TrackSlug { get; set; }
+    [SupplyParameterFromQuery] private string[]? Years { get; set; }
+    [CascadingParameter] private HttpContext Http { get; set; } = default!;
+
+    private Circuit? _circuit;
+    private Comparison? _comparison;
+    private IReadOnlyList<Race> _missing = [];
+    private string? _error;
+    private string _title = "", _years = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ct = Http.RequestAborted;
+        _circuit = Catalog.Find(TrackSlug);
+        if (_circuit is null) { Nav.NotFound(); return; }
+        _title = _circuit.Name;
+
+        if (!RaceToken.TryParseList(Years ?? [], out var tokens) || tokens.Count is 0 or > RaceStore.MaxRaces)
+        {
+            _error = $"Choose between 1 and {RaceStore.MaxRaces} races";
+            return;
+        }
+        var races = await Store.ResolveAsync(_circuit.Slug, tokens, ct);
+        var absent = tokens.Where(t => !races.Any(t.Matches)).ToList();
+        if (absent.Count > 0)
+        {
+            _error = $"No race found here for {string.Join(", ", absent.Select(t => t.Round is null ? $"{t.Season}" : $"{t.Season} round {t.Round}"))}";
+            return;
+        }
+
+        _title = $"{_circuit.Name}: {string.Join(", ", races.Select(r => r.Season).Distinct())}";
+        _years = string.Join(",", tokens.Select(t => t.Round is null ? $"{t.Season}" : $"{t.Season}.{t.Round}"));
+        var missing = await Store.MissingAsync(races.Select(r => r.Id), ct);
+        if (missing.Count > 0) _missing = races.Where(r => missing.Contains(r.Id)).ToList();
+        else _comparison = await Store.CompareAsync(_circuit, races, ct);
+    }
+
+    private static string Finding(IReadOnlyList<SeasonRace> races)
+    {
+        var closest = races.Where(r => r.Finishers.Count > 1 && r.Finishers[1].GapMs is not null).MinBy(r => r.Finishers[1].GapMs);
+        if (closest is null) return "No race here had the top two on the same lap with a recorded time.";
+        var (first, second) = (closest.Finishers[0], closest.Finishers[1]);
+        return $"{(races.Count > 1 ? "Closest finish: " : "")}{first.Name} beat {second.Name} by {LapTime.Format(second.GapMs!.Value)} {(second.GapMs < 60_000 ? "seconds" : "")} in {closest.Label}.".Replace("  ", " ");
+    }
+
+    private static string Time(long? ms) => ms is { } v ? LapTime.Format(v) : "–";
+}

@@ -1,0 +1,71 @@
+@page "/"
+@page "/tracks"
+@inject CircuitCatalog Catalog
+@inject RaceStore Store
+
+<PageTitle>F1 Track Compare</PageTitle>
+
+<section class="band hero">
+    <div class="hero-text">
+        <h1>Every circuit Formula 1 has raced on</h1>
+        <p>@Catalog.All.Count circuits, @_layouts layouts, @_first to @_latest. Pick one, then put its races side by side.</p>
+    </div>
+    <svg class="hero-track" viewBox="0 0 500 500" aria-hidden="true">
+        <path d="@Catalog.Find("spa-francorchamps")!.Layouts[^1].Path" />
+    </svg>
+</section>
+<div class="kerb" aria-hidden="true"></div>
+
+<section class="band" id="saved" hidden>
+    <h2>Your saved comparisons</h2>
+    <ul class="saved"></ul>
+</section>
+
+<section class="band">
+    <div class="filters" role="search">
+        <label class="grow">Find a circuit
+            <input id="track-search" type="search" placeholder="Name or country" autocomplete="off" />
+        </label>
+        <label>Sort by
+            <select id="track-sort">
+                <option value="name">Name</option>
+                <option value="races">Most seasons</option>
+                <option value="recent">Most recent race</option>
+            </select>
+        </label>
+        <label class="check"><input id="track-current" type="checkbox" /> Raced in @_latest</label>
+    </div>
+    <ul class="tracks" id="tracks">
+        @foreach (var c in Catalog.All)
+        {
+            var seasons = _seasons.GetValueOrDefault(c.Slug, []);
+            <li data-name="@c.Name" data-find="@($"{c.Name} {c.Country} {c.Slug}".ToLowerInvariant())" data-races="@seasons.Length"
+                data-recent="@(seasons.Length > 0 ? seasons[^1] : 0)">
+                <a href="/tracks/@c.Slug">
+                    <svg viewBox="-15 -15 530 530" aria-hidden="true"><path d="@Catalog.Thumbnail(c)" /></svg>
+                    <strong>@c.Name</strong>
+                    <span>@c.Country</span>
+                    <span>@Count(seasons.Length, "season")@(c.Layouts.Count > 1 ? $", {c.Layouts.Count} layouts" : "")</span>
+                </a>
+            </li>
+        }
+    </ul>
+    <p id="no-tracks" hidden>No circuit matches. Try a country, or clear the search.</p>
+</section>
+
+@code {
+    private IReadOnlyDictionary<string, int[]> _seasons = new Dictionary<string, int[]>();
+    private int _layouts, _first, _latest;
+
+    [CascadingParameter] private HttpContext Http { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _seasons = await Store.SeasonsByCircuitAsync(Http.RequestAborted);
+        _layouts = Catalog.All.Sum(c => c.Layouts.Count);
+        _first = _seasons.Values.Min(s => s[0]);
+        _latest = _seasons.Values.Max(s => s[^1]);
+    }
+
+    private static string Count(int n, string noun) => $"{n} {noun}{(n == 1 ? "" : "s")}";
+}

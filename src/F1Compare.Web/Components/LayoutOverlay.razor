@@ -1,0 +1,82 @@
+@inject CircuitCatalog Catalog
+
+<div class="overlay">
+    @if (_layers.Count > 0)
+    {
+        <svg viewBox="@_viewBox" role="img" aria-label="@(_layers.Count > 1 ? "The compared layouts drawn over each other" : "Track layout")">
+            @foreach (var run in _changed)
+            {
+                <path class="changed" d="@LayoutGeometry.ToPath(run)" />
+            }
+            @foreach (var layer in _layers)
+            {
+                <path class="line @(_layers.Count > 1 ? layer.Class : null)" d="@layer.Aligned.Layout.Path" transform="@layer.Aligned.Transform.ToSvg()" />
+            }
+        </svg>
+    }
+    <div>
+        @if (_layers.Count > 1)
+        {
+            <p>These races used @_layers.Count different layouts, so lap times are not like for like.</p>
+            <ul class="legend">
+                @foreach (var layer in _layers)
+                {
+                    <li><i class="dot @layer.Class"></i>@layer.Aligned.Layout.SeasonsText (@string.Join(", ", layer.Labels))</li>
+                }
+                <li><i class="dot changed"></i>Changed tarmac</li>
+            </ul>
+        }
+        else if (_layers.Count == 1)
+        {
+            <p>@(Races.Count > 1 ? "All these races used the same layout" : "Layout") (@_layers[0].Aligned.Layout.SeasonsText), so lap times compare directly.</p>
+        }
+        @if (Races.Any(r => r.Sectors.Count == 3))
+        {
+            <h3>Fastest sector times in each race</h3>
+            <table class="stack">
+                <thead><tr><th>Race</th><th>Sector 1</th><th>Sector 2</th><th>Sector 3</th></tr></thead>
+                <tbody>
+                    @foreach (var (race, i) in Races.Select((r, i) => (r, i)).Where(x => x.r.Sectors.Count == 3))
+                    {
+                        <tr>
+                            <th scope="row"><i class="dot s@(i + 1)"></i>@race.Label</th>
+                            @foreach (var s in race.Sectors)
+                            {
+                                var delta = s.Ms - _best[s.Sector];
+                                <td data-l="Sector @s.Sector"><b>@LapTime.Format(s.Ms)</b> <small>@(_sectorRaces < 2 ? "" : delta == 0 ? "Fastest, " : LapTime.FormatGap(delta) + ", ")@s.Driver</small></td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+        else
+        {
+            <p class="note">Sector times are available from @OpenF1Client.FirstSeason.</p>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Circuit Circuit { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<SeasonRace> Races { get; set; } = [];
+
+    private sealed record Layer(AlignedLayout Aligned, string Class, IReadOnlyList<string> Labels);
+
+    private List<Layer> _layers = [];
+    private List<IReadOnlyList<Pt>> _changed = [];
+    private Dictionary<int, int> _best = [];
+    private string _viewBox = "";
+    private int _sectorRaces;
+
+    protected override void OnParametersSet()
+    {
+        var aligned = Catalog.AlignedLayouts(Circuit);
+        _layers = Races.Select((r, i) => (Race: r, Slot: i + 1)).Where(x => x.Race.LayoutId is not null).GroupBy(x => x.Race.LayoutId!)
+            .Select(g => new Layer(aligned[g.Key], $"s{g.First().Slot}", g.Select(x => x.Race.Label).ToList())).ToList();
+        _changed = _layers.Zip(_layers.Skip(1), (a, b) => LayoutGeometry.ChangedRuns(b.Aligned.Points, a.Aligned.Points, 9)).SelectMany(x => x).ToList();
+        _sectorRaces = Races.Count(r => r.Sectors.Count == 3);
+        _best = Races.SelectMany(r => r.Sectors).GroupBy(s => s.Sector).ToDictionary(g => g.Key, g => g.Min(s => s.Ms));
+        if (_layers.Count > 0) _viewBox = Svg.ViewBox(_layers.SelectMany(l => l.Aligned.Points), 22);
+    }
+}

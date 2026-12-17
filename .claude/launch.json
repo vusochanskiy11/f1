@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "f1-compare",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": ["run", "--project", "src/F1Compare.Web", "--launch-profile", "http"],
+      "port": 5039
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+@page "/tracks/{Slug}"
+@inject CircuitCatalog Catalog
+@inject RaceStore Store
+@inject NavigationManager Nav
+
+@if (_circuit is null)
+{
+    return;
+}
+
+<PageTitle>@_circuit.Name</PageTitle>
+
+<section class="band hero split">
+    <div class="hero-text">
+        <p><a href="/tracks">All circuits</a></p>
+        <h1>@_circuit.Name</h1>
+        <p>@_circuit.Country@(_circuit.LengthMetres is { } m ? $", {(m / 1000.0).ToString("0.000", CultureInfo.InvariantCulture)} km today" : "")@(_circuit.AltitudeMetres is { } a ? $", {a} m above sea level" : "")</p>
+        @if (_circuit.Layouts.Count > 1)
+        {
+            <fieldset class="eras" id="eras">
+                <legend>Layout</legend>
+                @foreach (var l in _circuit.Layouts)
+                {
+                    <label><input type="radio" name="era" value="@l.Id" checked="@(l == _circuit.Layouts[^1])" /><span>@l.SeasonsText</span></label>
+                }
+            </fieldset>
+            <p class="key" id="era-key"><i></i> Changed from the layout before</p>
+        }
+    </div>
+    <svg class="era-map" viewBox="@_viewBox" role="img" aria-label="Map of @_circuit.Name">
+        @for (var i = 0; i < _circuit.Layouts.Count; i++)
+        {
+            var era = _aligned[_circuit.Layouts[i].Id];
+            var before = i > 0 ? _aligned[_circuit.Layouts[i - 1].Id] : null;
+            <g data-era="@era.Layout.Id" hidden="@(i < _circuit.Layouts.Count - 1)">
+                @if (before is not null)
+                {
+                    <path class="ghost" d="@before.Layout.Path" transform="@before.Transform.ToSvg()" />
+                }
+                <path class="line" d="@era.Layout.Path" transform="@era.Transform.ToSvg()" />
+                @if (before is not null)
+                {
+                    @foreach (var run in LayoutGeometry.ChangedRuns(era.Points, before.Points, 9))
+                    {
+                        <path class="changed" d="@LayoutGeometry.ToPath(run)" />
+                    }
+                }
+            </g>
+        }
+    </svg>
+</section>
+<div class="kerb" aria-hidden="true"></div>
+
+<section class="band">
+    @if (_rows.Count == 0)
+    {
+        <h2>Race list is still loading</h2>
+        <p>The list of races is downloaded the first time the app starts, which takes a few seconds. <a href="">Reload this page</a>.</p>
+    }
+    else
+    {
+        <h2>Choose up to @RaceStore.MaxRaces races to compare</h2>
+        <p class="note">Lap times start in 1996, pit stops in 2011, and tyres, sectors and official safety-car laps in @OpenF1Client.FirstSeason. Older races compare on finishing gaps.</p>
+        <form action="/compare" method="get" id="pick" data-max="@RaceStore.MaxRaces">
+            <input type="hidden" name="track" value="@_circuit.Slug" />
+            <ul class="races">
+                @foreach (var (row, index) in _rows.Select((r, i) => (r, i)))
+                {
+                    var r = row.Race;
+                    var era = _circuit.LayoutFor(r.Season, r.Name);
+                    <li data-era="@era?.Id">
+                        <label>
+                            <input type="checkbox" name="years" value="@RaceToken.For(r, _doubles.Contains(r.Season))" checked="@(index < 3)" />
+                            <b>@r.Season</b>
+                            <span>@r.Name<small>@r.Date.ToString("d MMMM", CultureInfo.InvariantCulture)</small></span>
+                            <span>@r.WinnerName<small>@r.WinnerTeam</small></span>
+                            <span class="time">@(r.WinnerTimeMs is { } t ? LapTime.Format(t) : "")</span>
+                        </label>
+                    </li>
+                }
+            </ul>
+            <div class="pick-bar">
+                <span id="pick-count" role="status"></span>
+                <button type="button" class="quiet" id="pick-clear">Clear</button>
+                <button type="submit">Compare races</button>
+            </div>
+        </form>
+    }
+</section>
+
+@code {
+    [Parameter] public string Slug { get; set; } = "";
+    [CascadingParameter] private HttpContext Http { get; set; } = default!;
+
+    private Circuit? _circuit;
+    private IReadOnlyList<RaceRow> _rows = [];
+    private HashSet<int> _doubles = [];
+    private IReadOnlyDictionary<string, AlignedLayout> _aligned = new Dictionary<string, AlignedLayout>();
+    private string _viewBox = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _circuit = Catalog.Find(Slug);
+        if (_circuit is null) { Nav.NotFound(); return; }
+        _rows = await Store.RacesAtAsync(Slug, Http.RequestAborted);
+        _doubles = _rows.GroupBy(r => r.Race.Season).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        _aligned = Catalog.AlignedLayouts(_circuit);
+        _viewBox = Svg.ViewBox(_aligned.Values.SelectMany(l => l.Points), 22);
+    }
+}

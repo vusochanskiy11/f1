@@ -1,0 +1,81 @@
+<div class="stints">
+    @foreach (var (race, i) in Races.Select((r, i) => (r, i)))
+    {
+        <article>
+            <h3><i class="dot s@(i + 1)"></i>@race.Label</h3>
+            @if (race.Stints.Count == 0)
+            {
+                <p class="note">@(race.Season < 2011 ? "Pit stops are recorded from 2011." : "No pit stop data for this race.")</p>
+            }
+            else
+            {
+                foreach (var d in race.Stints)
+                {
+                    <div class="stint-row">
+                        <span title="@d.Name">@d.Code</span>
+                        <div class="stint-bar" style="--laps:@race.Laps">
+                            @foreach (var s in d.Stints)
+                            {
+                                var laps = s.EndLap - s.StartLap + 1;
+                                var stop = d.Stops.FirstOrDefault(p => p.Lap == s.EndLap);
+                                <div class="tyre @s.Compound.ToLowerInvariant()" tabindex="0" style="--from:@(s.StartLap - 1);--len:@laps"
+                                     data-tip="@Tip(d, s, stop)"><b>@(s.Compound is "UNKNOWN" ? "" : s.Compound[..1])</b></div>
+                            }
+                            @foreach (var n in race.Neutralisations)
+                            {
+                                <div class="caution" style="--from:@(n.StartLap - 1);--len:@(n.EndLap - n.StartLap + 1)" title="@Name(n.Kind), laps @n.StartLap to @n.EndLap"></div>
+                            }
+                        </div>
+                    </div>
+                }
+                <p class="axis"><span>Lap 1</span><span>Lap @race.Laps</span></p>
+                if (race.Neutralisations.Count > 0)
+                {
+                    <p class="note">@string.Join(", ", race.Neutralisations.Select(Describe)).</p>
+                }
+            }
+        </article>
+    }
+</div>
+<ul class="legend">
+    @if (Races.Any(r => r.Coverage.Tyres))
+    {
+        foreach (var c in (string[])["Soft", "Medium", "Hard", "Intermediate", "Wet"])
+        {
+            <li><i class="tyre @c.ToLowerInvariant()"></i>@c</li>
+        }
+    }
+    @if (Races.Any(r => r.Stints.Count > 0 && !r.Coverage.Tyres))
+    {
+        <li><i class="tyre unknown"></i>Compound not recorded</li>
+    }
+    <li><i class="caution"></i>Slowed or stopped laps</li>
+</ul>
+@if (Races.Any(r => r.Coverage is { Laps: true, OfficialNeutralisations: false }))
+{
+    <p class="note">Before @OpenF1Client.FirstSeason there is no race-control record, so slow running is estimated from lap times. It usually means a safety car or rain.</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SeasonRace> Races { get; set; } = [];
+
+    public static string Name(NeutralisationKind kind) => kind switch
+    {
+        NeutralisationKind.SafetyCar => "Safety car",
+        NeutralisationKind.VirtualSafetyCar => "Virtual safety car",
+        NeutralisationKind.RedFlag => "Red flag",
+        _ => "Slow running"
+    };
+
+    private static string Describe(Neutralisation n) =>
+        n.StartLap == n.EndLap ? $"{Name(n.Kind)} on lap {n.StartLap}" : $"{Name(n.Kind)} on laps {n.StartLap} to {n.EndLap}";
+
+    private static string Tip(DriverStints d, TyreStint s, PitStop? stop)
+    {
+        var tyre = s.Compound is "UNKNOWN" ? "Stint" : CultureInfo.InvariantCulture.TextInfo.ToTitleCase(s.Compound.ToLowerInvariant());
+        var text = $"{d.Name}: {tyre}, laps {s.StartLap} to {s.EndLap}";
+        if (s.AgeAtStart > 0) text += $", started {s.AgeAtStart} laps old";
+        if (stop is { DurationMs: > 0 }) text += $", then {LapTime.Format(stop.DurationMs)} s in the pit lane";
+        return text;
+    }
+}
