@@ -1,0 +1,74 @@
+@page "/lobby/{Code}"
+@inject GameApi Api
+@inject NavigationManager Nav
+
+@if (_room is { } r)
+{
+    <PageTitle>Lobby @r.Code · F1 Track 3D</PageTitle>
+
+    <section class="band hero split compact">
+        <div class="hero-text">
+            <a href="/tracks/@r.TrackSlug">@r.TrackName</a>
+            <h1>Lobby <span class="code">@r.Code</span></h1>
+            <p>@r.RaceName @r.Season grid · layout @r.LayoutSeasons · @((r.LengthM / 1000).ToString("0.000", CultureInfo.InvariantCulture)) km</p>
+            @if (r.GridNote is { } note)
+            {
+                <p class="note-light">@note</p>
+            }
+            <div class="invite">
+                <input id="invite-link" readonly aria-label="Invite link" />
+                <button type="button" class="on-red" id="copy-link">Copy link</button>
+                <button type="button" class="on-red" id="share-link" hidden>Share</button>
+            </div>
+        </div>
+        <svg class="era-map" viewBox="-20 -20 540 540" aria-hidden="true"><path class="line" d="@r.LayoutPath" /></svg>
+    </section>
+    <div class="kerb" aria-hidden="true"></div>
+
+    <section class="band lobby" id="lobby" data-code="@r.Code" data-slug="@r.TrackSlug" data-layout="@r.LayoutId" data-hash="@r.MeshHash">
+        <div class="lobby-side">
+            <p class="state" id="lobby-state" role="status">Connecting…</p>
+            <label>Your nickname
+                <input id="nick" maxlength="16" autocomplete="nickname" />
+            </label>
+            <p class="note" id="mesh-state">Downloading the 3D track…</p>
+            <button id="ready" disabled aria-pressed="false">I'm ready</button>
+
+            <form id="settings" class="settings" hidden>
+                <h2>Race settings</h2>
+                <label>Laps <input type="number" name="laps" min="1" max="60" /></label>
+                <label>Players <input type="number" name="maxHumans" min="1" max="20" /></label>
+                <label>Physics
+                    <select name="preset">
+                        <option value="ArcadeSim">Arcade-sim</option>
+                        <option value="Arcade">Arcade (more grip)</option>
+                    </select>
+                </label>
+                <label class="check"><input type="checkbox" name="allowBots" /> Fill empty seats with bots</label>
+            </form>
+            <p class="summary" id="settings-summary"></p>
+            <button id="start" hidden>Start the race</button>
+            <p class="note" id="start-note" hidden></p>
+        </div>
+
+        <div>
+            <h2>Grid <small id="seat-count"></small></h2>
+            <p class="note">Click a free car to take it. Bots drive the rest.</p>
+            <ol class="slots" id="slots"></ol>
+        </div>
+    </section>
+
+    <script type="module" src="@Assets["js/lobby.js"]"></script>
+}
+
+@code {
+    [Parameter] public string Code { get; set; } = "";
+    [CascadingParameter] private HttpContext Http { get; set; } = default!;
+    private RoomInfo? _room;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _room = await Api.RoomAsync(Code, Http.RequestAborted);
+        if (_room is null) Nav.NotFound();
+    }
+}

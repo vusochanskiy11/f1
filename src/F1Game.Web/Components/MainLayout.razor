@@ -1,0 +1,19 @@
+@inherits LayoutComponentBase
+
+<header class="top">
+    <a class="brand" href="/tracks">F1 Track 3D</a>
+    <form class="join" action="/join" method="get">
+        <label for="join-code">Room code</label>
+        <input id="join-code" name="code" placeholder="MON-84K" maxlength="7" autocomplete="off" required pattern="[A-Za-z]{3}-[A-Za-z0-9]{3}" />
+        <button>Join</button>
+    </form>
+</header>
+<main>@Body</main>
+<footer class="foot">
+    <p>
+        Grids from <a href="https://github.com/jolpica/jolpica-f1">Jolpica F1</a>. Track drawings by
+        <a href="https://github.com/julesr0y/f1-circuits-svg">julesr0y</a> (CC BY 4.0), lengths from
+        <a href="https://github.com/bacinger/f1-circuits">bacinger</a> (MIT). 3D with <a href="https://threejs.org">three.js</a> (MIT).
+    </p>
+    <p>An unofficial fan project, not associated with Formula 1 or the FIA.</p>
+</footer>

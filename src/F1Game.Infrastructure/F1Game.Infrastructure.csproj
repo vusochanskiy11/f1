@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\F1Game.Core\F1Game.Core.csproj" />
+    <ProjectReference Include="..\F1Compare.Infrastructure\F1Compare.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="F1Game.Tests" />
+  </ItemGroup>
+
+</Project>

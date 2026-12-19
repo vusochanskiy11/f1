@@ -3,8 +3,13 @@
     <Project Path="src/F1Compare.Core/F1Compare.Core.csproj" />
     <Project Path="src/F1Compare.Infrastructure/F1Compare.Infrastructure.csproj" />
     <Project Path="src/F1Compare.Web/F1Compare.Web.csproj" />
+    <Project Path="src/F1Game.Api/F1Game.Api.csproj" />
+    <Project Path="src/F1Game.Core/F1Game.Core.csproj" />
+    <Project Path="src/F1Game.Infrastructure/F1Game.Infrastructure.csproj" />
+    <Project Path="src/F1Game.Web/F1Game.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/F1Compare.Tests/F1Compare.Tests.csproj" />
+    <Project Path="tests/F1Game.Tests/F1Game.Tests.csproj" />
   </Folder>
 </Solution>

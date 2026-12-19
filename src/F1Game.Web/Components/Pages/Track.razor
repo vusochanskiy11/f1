@@ -1,0 +1,91 @@
+@page "/tracks/{Slug}"
+@inject GameApi Api
+@inject NavigationManager Nav
+
+@if (_track is { } t)
+{
+    <PageTitle>@t.Name · F1 Track 3D</PageTitle>
+
+    <section class="band hero split compact">
+        <div class="hero-text">
+            <a href="/tracks">All circuits</a>
+            <h1>@t.Name</h1>
+            <p>@t.Country@(t.LengthM is { } l ? $" · {l / 1000.0:0.000} km" : "")@(t.AltitudeM is { } a ? $" · {a} m above sea level" : "")</p>
+        </div>
+        <svg class="era-map" viewBox="-20 -20 540 540" aria-label="Selected layout">
+            @foreach (var era in t.Layouts)
+            {
+                <path class="ghost" d="@era.Path" />
+            }
+            <path class="line" id="layout-line" d="@t.Layouts[^1].Path" />
+        </svg>
+    </section>
+    <div class="kerb" aria-hidden="true"></div>
+
+    <form class="band create" id="create" data-slug="@t.Slug">
+        <fieldset class="eras-light">
+            <legend>Layout</legend>
+            @foreach (var era in t.Layouts.Reverse())
+            {
+                <label>
+                    <input type="radio" name="layout" value="@era.Id" data-path="@era.Path" data-seasons="@string.Join(",", era.Seasons)"
+                           checked="@(era == t.Layouts[^1])" />
+                    <span>@era.SeasonsText</span>
+                </label>
+            }
+        </fieldset>
+
+        <div class="fields">
+            <label>Season (sets the grid of 20)
+                <select name="season" id="season"></select>
+            </label>
+            <label>Laps
+                <input type="number" name="laps" min="1" max="60" value="3" required />
+            </label>
+            <div class="quick" role="group" aria-label="Quick lap counts">
+                <button type="button" class="chip" data-laps="1">Sprint · 1</button>
+                <button type="button" class="chip" data-laps="3">3</button>
+                <button type="button" class="chip" data-laps="10">10</button>
+                <button type="button" class="chip" data-laps="25">25</button>
+            </div>
+            <label>Players (rest are bots)
+                <input type="number" name="maxHumans" min="1" max="20" value="8" required />
+            </label>
+            <label>Physics
+                <select name="preset">
+                    <option value="ArcadeSim">Arcade-sim</option>
+                    <option value="Arcade">Arcade (more grip)</option>
+                </select>
+            </label>
+            <label class="check"><input type="checkbox" name="bots" checked /> Fill empty seats with bots</label>
+            <label>Your nickname
+                <input type="text" name="nickname" maxlength="16" required autocomplete="nickname" />
+            </label>
+        </div>
+
+        <div class="grid-preview">
+            <h2>Starting grid</h2>
+            <p class="note" id="grid-note">Loading the grid from Jolpica…</p>
+            <ol class="grid-list" id="grid-list"></ol>
+        </div>
+
+        <div class="pick-bar">
+            <span id="create-status" role="status"></span>
+            <button id="create-button">Create lobby</button>
+        </div>
+    </form>
+
+    <script type="module" src="@Assets["js/pages.js"]"></script>
+}
+
+@code {
+    [Parameter] public string Slug { get; set; } = "";
+    [CascadingParameter] private HttpContext Http { get; set; } = default!;
+    private TrackDetail? _track;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _track = await Api.TrackAsync(Slug, Http.RequestAborted);
+        if (_track is null) Nav.NotFound();
+    }
+}

@@ -51,12 +51,83 @@ Neither source says where sectors start and end on the track, so sector times ar
 Jolpica allows 4 requests a second and 500 an hour, and a modern race takes about 14. It can also ask for a pause of
 up to a minute, which the download screen shows.
 
+## F1 Track 3D (game)
+
+A 3D racing game on the same circuits, in a separate app with its own database. Pick a track, a layout and a season:
+the grid of 20 is that season's real starting order, bots take every empty seat, and a link or a room code
+(like `MON-84K`) brings friends in. No sign-up; the nickname is kept in the browser.
+
+### Run it
+
+Two apps, started in two terminals:
+
+```
+dotnet run --project src/F1Game.Api
+dotnet run --project src/F1Game.Web
+```
+
+Open http://localhost:5070. The API listens on http://localhost:5071 and keeps results in
+`src/F1Game.Api/App_Data/f1game.db` (delete it at any time; there are no migrations).
+
+Drive with the arrow keys or WASD, Space or Shift for DRS, R to reset onto the track, C to change camera. A gamepad
+works too. On a phone the game needs landscape: a wheel and pedals appear on screen, and Tilt steers with the phone
+(use Flip if it steers the wrong way).
+
+### How it is built
+
+- `F1Game.Core`: track builder (turns a circuit drawing into a mesh spec with run-off, kerbs, barriers, grid and stands),
+  car physics, bots, the race rules and the binary wire format.
+- `F1Game.Infrastructure`: track library, grids from Jolpica, the SQLite results store, CSV and JSON export.
+- `F1Game.Api`: REST under `/api`, the race socket at `/ws/rooms/{code}`, and a 60 Hz game loop. The server owns the race;
+  the browser predicts its own car with the same physics in JavaScript and corrects itself from 30 snapshots a second.
+- `F1Game.Web`: the pages (static server rendering) and the three.js client.
+
+| Route | Shows |
+|---|---|
+| `/tracks`, `/tracks/{slug}` | Circuits, then layout, season, laps, physics and the starting grid |
+| `/lobby/{code}` | Seats, ready, settings and the invite link |
+| `/race/{raceId}` | The race |
+| `/results/{raceId}` | Classification, lap times, CSV and JSON export, and a PNG photo-finish card |
+
+A player who drops out is driven by a bot for 60 seconds and can rejoin with the same browser; after that the car retires.
+
+### Deploy on Linux
+
+`deploy/docker-compose.yml` runs both apps behind nginx on one origin, with the database on a volume:
+
+```
+cd deploy
+PUBLIC_ORIGIN=https://f1.example.com HTTP_PORT=8080 docker compose up -d --build
+```
+
+`PUBLIC_ORIGIN` must be the address people open, because the race socket refuses other origins. Put TLS in front of
+port 8080 (or add it to `deploy/nginx.conf`). Without Docker, publish both apps
+(`dotnet publish -c Release -r linux-x64`), run them as services, and copy the `/api`, `/openapi` and `/ws` locations
+from `deploy/nginx.conf`; the WebSocket headers there are required.
+
+| Setting (environment variable) | App | Meaning |
+|---|---|---|
+| `Cors__Origins__0` | Api | Origin of the web app; also the only origin allowed to open a race socket |
+| `DatabasePath` | Api | SQLite file, default `App_Data/f1game.db` |
+| `Api__BaseUrl` | Web | Where the web server calls the API |
+| `Api__PublicUrl` | Web | Where browsers call the API; empty means the same origin |
+| `ASPNETCORE_HTTP_PORTS` | both | Listening port |
+
+Rooms live in memory, so run one API instance.
+
+### Limits
+
+- Tracks are flat: the drawings have no elevation. There is no pit lane.
+- The race runs in the direction the drawing was made, which for a few circuits may be the wrong way round.
+- Cars are simple shapes built in code, not licensed models.
+
 ## Credits
 
 - Results and laps: [Jolpica F1](https://github.com/jolpica/jolpica-f1)
 - Tyres, sectors, race control: [OpenF1](https://openf1.org)
 - Track drawings: [julesr0y/f1-circuits-svg](https://github.com/julesr0y/f1-circuits-svg), CC BY 4.0
 - Track lengths and altitudes: [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits), MIT
+- 3D engine: [three.js](https://threejs.org), MIT
 - Typeface: [Archivo](https://github.com/Omnibus-Type/Archivo), SIL Open Font License
 
 Licence texts sit next to the bundled files in `wwwroot`. This is an unofficial fan project, not associated with Formula 1 or the FIA.

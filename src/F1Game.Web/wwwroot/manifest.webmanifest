@@ -1,0 +1,10 @@
+{
+  "name": "F1 Track 3D",
+  "short_name": "F1 3D",
+  "start_url": "/tracks",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#151718",
+  "theme_color": "#d7261e",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

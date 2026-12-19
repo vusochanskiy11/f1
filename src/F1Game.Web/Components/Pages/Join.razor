@@ -1,0 +1,9 @@
+@page "/join"
+@inject NavigationManager Nav
+
+@code {
+    [SupplyParameterFromQuery] public string? Code { get; set; }
+
+    protected override void OnInitialized() =>
+        Nav.NavigateTo(string.IsNullOrWhiteSpace(Code) ? "/tracks" : $"/lobby/{Uri.EscapeDataString(Code.Trim().ToUpperInvariant())}");
+}

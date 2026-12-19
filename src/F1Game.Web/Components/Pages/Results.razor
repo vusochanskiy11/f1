@@ -1,0 +1,76 @@
+@page "/results/{RaceId:guid}"
+@inject GameApi Api
+@inject PublicApi Public
+@inject NavigationManager Nav
+
+@if (_race is { } r)
+{
+    <PageTitle>Results · @r.TrackName · F1 Track 3D</PageTitle>
+
+    <section class="band hero compact">
+        <div class="hero-text">
+            <a href="/tracks/@r.TrackSlug">@r.TrackName</a>
+            <h1>Results</h1>
+            <p>@r.LapCount lap@(r.LapCount == 1 ? "" : "s") · @r.RaceName @r.Season grid · @(r.PhysicsPreset == "Arcade" ? "Arcade" : "Arcade-sim") physics · room @r.RoomCode</p>
+        </div>
+    </section>
+    <div class="kerb" aria-hidden="true"></div>
+
+    <section class="band asphalt" id="results" data-code="@r.RoomCode" data-race-id="@r.Id">
+        <div class="card-wrap"><PhotoFinishCard Race="r" /></div>
+        <div class="actions">
+            <a class="button" href="@($"{Public.BaseUrl}/api/races/{r.Id}/export?format=csv")" download>Download CSV</a>
+            <a class="button" href="@($"{Public.BaseUrl}/api/races/{r.Id}/export?format=json")" download>Download JSON</a>
+            <button type="button" id="png">Download PNG card</button>
+            <button type="button" class="on-dark" id="rematch" hidden>New race, same line-up</button>
+            <a class="button quiet-light" href="/lobby/@r.RoomCode" id="back-lobby">Back to the lobby</a>
+        </div>
+        <p class="note" id="rematch-note" role="status"></p>
+    </section>
+
+    <section class="band">
+        <h2>Classification</h2>
+        <div class="table">
+            <table>
+                <thead>
+                    <tr><th>Pos</th><th>Driver</th><th>Team</th><th>Type</th><th>Laps</th><th>Time / gap</th><th>Best lap</th><th>Penalty</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var e in r.Entries)
+                    {
+                        <tr class="@(e.Kind == "Human" ? "human" : "")">
+                            <th>@e.Position</th>
+                            <td><span class="dot" style="--c: @e.TeamColor"></span><b>@(e.Nickname ?? e.Code)</b> <small>@e.Name #@e.Number@(e.FromSeason is { } y ? $" · {y}" : "")</small></td>
+                            <td>@e.Team</td>
+                            <td>@e.Kind</td>
+                            <td>@e.Laps</td>
+                            <td>@(e.Position == 1 ? PhotoFinishCard.Clock(e.TotalMs) : e.GapMs is { } g ? $"+{g / 1000.0:0.000}s" : "–")</td>
+                            <td>@PhotoFinishCard.Clock(e.BestLapMs)@(e.BestLapNumber is { } n ? $" (lap {n})" : "")</td>
+                            <td>@(e.PenaltySeconds > 0 ? $"+{e.PenaltySeconds}s ({e.Warnings} warnings)" : e.Warnings > 0 ? $"{e.Warnings} warning{(e.Warnings == 1 ? "" : "s")}" : "")</td>
+                            <td>@e.Status</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (r.GridNote is { } note)
+        {
+            <p class="note">@note</p>
+        }
+        <p class="note">Three track-limit warnings (all four wheels past the kerb on the inside of a corner) add five seconds.</p>
+    </section>
+
+    <script type="module" src="@Assets["js/pages.js"]"></script>
+}
+
+@code {
+    [Parameter] public Guid RaceId { get; set; }
+    [CascadingParameter] private HttpContext Http { get; set; } = default!;
+    private RaceResultInfo? _race;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _race = await Api.RaceAsync(RaceId, Http.RequestAborted);
+        if (_race is null) Nav.NotFound();
+    }
+}

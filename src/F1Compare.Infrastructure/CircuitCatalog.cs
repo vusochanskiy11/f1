@@ -79,6 +79,10 @@ public sealed partial class CircuitCatalog
         return _bySlug.ContainsKey(slug) ? slug : null;
     }
 
+    /// <summary>Jolpica circuit id for a drawing slug.</summary>
+    public static string JolpicaIdForSlug(string slug) =>
+        SlugByJolpicaId.FirstOrDefault(p => p.Value == slug).Key ?? slug.Replace('-', '_');
+
     /// <summary>All layouts of a circuit moved into the frame of its newest one, keyed by layout id.</summary>
     public IReadOnlyDictionary<string, AlignedLayout> AlignedLayouts(Circuit circuit) =>
         _aligned.GetOrAdd(circuit.Slug, _ => new(() => Align(circuit))).Value;

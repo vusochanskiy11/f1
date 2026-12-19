@@ -4,8 +4,38 @@
     {
       "name": "f1-compare",
       "runtimeExecutable": "dotnet",
-      "runtimeArgs": ["run", "--project", "src/F1Compare.Web", "--launch-profile", "http"],
+      "runtimeArgs": [
+        "run",
+        "--project",
+        "src/F1Compare.Web",
+        "--launch-profile",
+        "http"
+      ],
       "port": 5039
+    },
+    {
+      "name": "f1game-api",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": [
+        "run",
+        "--project",
+        "src/F1Game.Api",
+        "--launch-profile",
+        "http"
+      ],
+      "port": 5071
+    },
+    {
+      "name": "f1game-web",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": [
+        "run",
+        "--project",
+        "src/F1Game.Web",
+        "--launch-profile",
+        "http"
+      ],
+      "port": 5070
     }
   ]
 }

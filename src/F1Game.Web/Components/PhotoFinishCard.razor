@@ -1,0 +1,57 @@
+@* Self-contained SVG (inline styles, no external fonts) so the browser can turn it into a PNG. *@
+@{
+    var top = Race.Entries.Take(5).ToList();
+    var gaps = top.Select(e => e.GapMs ?? 0).ToList();
+    var max = Math.Max(100, gaps.Count == 0 ? 0 : gaps.Max());
+    var winner = top.FirstOrDefault();
+}
+<svg id="photo-finish" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img"
+     aria-label="Photo finish: top five gaps">
+    <rect width="1200" height="630" fill="#17191a" />
+    <rect width="1200" height="14" fill="#d7261e" />
+    <text x="56" y="86" fill="#ffffff" font-family="Arial, Helvetica, sans-serif" font-size="44" font-weight="700">@Race.TrackName</text>
+    <text x="56" y="126" fill="#b4babc" font-family="Arial, Helvetica, sans-serif" font-size="24">
+        @Race.LapCount lap@(Race.LapCount == 1 ? "" : "s") · @Race.Season grid · @Race.FinishedUtc.ToString("d MMM yyyy", CultureInfo.InvariantCulture)
+    </text>
+    @if (winner is not null)
+    {
+        <g><text x="56" y="176" fill="#ffd60a" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700">
+            Winner @Label(winner) · @Clock(winner.TotalMs)
+        </text></g>
+    }
+
+    <rect x="56" y="214" width="760" height="360" rx="6" fill="#e3e6e7" />
+    <line x1="150" y1="214" x2="150" y2="574" stroke="#d7261e" stroke-width="4" />
+    @for (var i = 0; i < top.Count; i++)
+    {
+        var e = top[i];
+        // The car's nose sits on its gap; the finish line is at x = 150.
+        var x = 150 + (e.GapMs ?? 0) / (double)max * 380;
+        var y = 252 + i * 66;
+        <g><rect x="@F(x - 70)" y="@(y - 16)" width="70" height="32" rx="6" fill="@e.TeamColor" stroke="#17191a" stroke-width="2" />
+        <text x="@F(x - 35)" y="@(y + 7)" text-anchor="middle" fill="#17191a" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700">@e.Number</text>
+        <text x="@F(x + 14)" y="@(y + 8)" fill="#17191a" font-family="Arial, Helvetica, sans-serif" font-size="22">
+            <tspan font-weight="700">P@(e.Position) @Label(e)</tspan>
+            <tspan dx="10">@(e.GapMs is { } g ? $"+{g / 1000.0:0.000}s" : e.Status)</tspan>
+        </text></g>
+    }
+
+    <g transform="translate(860 214) scale(0.58)">
+        <path d="@Race.LayoutPath" fill="none" stroke="#ffffff" stroke-width="12" stroke-linejoin="round" />
+    </g>
+    <text x="56" y="606" fill="#7c8487" font-family="Arial, Helvetica, sans-serif" font-size="18">F1 Track 3D · unofficial fan game</text>
+</svg>
+
+@code {
+    [Parameter, EditorRequired] public RaceResultInfo Race { get; set; } = default!;
+
+    private static string Label(ResultEntry e) => e.Nickname is { } n ? $"{n} ({e.Code})" : e.Code;
+    private static string F(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
+
+    public static string Clock(long? ms)
+    {
+        if (ms is not { } v) return "–";
+        var t = TimeSpan.FromMilliseconds(v);
+        return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss\.fff", CultureInfo.InvariantCulture) : t.ToString(@"m\:ss\.fff", CultureInfo.InvariantCulture);
+    }
+}

@@ -1,0 +1,61 @@
+@page "/"
+@page "/tracks"
+@inject GameApi Api
+
+<PageTitle>F1 Track 3D</PageTitle>
+
+<section class="band hero">
+    <div class="hero-text">
+        <h1>Race any Formula 1 circuit in 3D</h1>
+        <p>Pick a track, a layout and a season. You get that year's grid of 20, bots in every empty seat, and a link to send to friends. No sign-up.</p>
+    </div>
+    <svg class="hero-track" viewBox="-15 -15 530 530" aria-hidden="true">
+        <path d="@(_tracks.FirstOrDefault(t => t.Slug == "suzuka")?.Thumbnail)" />
+    </svg>
+</section>
+<div class="kerb" aria-hidden="true"></div>
+
+<section class="band">
+    <div class="filters" role="search">
+        <label class="grow">Find a circuit
+            <input id="track-search" type="search" placeholder="Name or country" autocomplete="off" />
+        </label>
+        <label>Sort by
+            <select id="track-sort">
+                <option value="name">Name</option>
+                <option value="seasons">Most seasons</option>
+                <option value="recent">Most recent</option>
+            </select>
+        </label>
+        <label class="check"><input id="track-current" type="checkbox" /> Raced in @_latest</label>
+    </div>
+    <ul class="tracks" id="tracks">
+        @foreach (var t in _tracks)
+        {
+            <li data-name="@t.Name" data-find="@($"{t.Name} {t.Country} {t.Slug}".ToLowerInvariant())" data-seasons="@t.Seasons" data-recent="@t.LastSeason">
+                <a href="/tracks/@t.Slug">
+                    <svg viewBox="-15 -15 530 530" aria-hidden="true"><path d="@t.Thumbnail" /></svg>
+                    <strong>@t.Name</strong>
+                    <span>@t.Country</span>
+                    <span>@t.FirstSeason–@t.LastSeason@(t.Layouts > 1 ? $", {t.Layouts} layouts" : "")</span>
+                </a>
+            </li>
+        }
+    </ul>
+    <p id="no-tracks" hidden>No circuit matches. Try a country, or clear the search.</p>
+</section>
+
+<script type="module" src="@Assets["js/pages.js"]"></script>
+
+@code {
+    private List<TrackSummary> _tracks = [];
+    private int _latest;
+
+    [CascadingParameter] private HttpContext Http { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _tracks = await Api.TracksAsync(Http.RequestAborted) ?? [];
+        _latest = _tracks.Count == 0 ? DateTime.UtcNow.Year : _tracks.Max(t => t.LastSeason);
+    }
+}

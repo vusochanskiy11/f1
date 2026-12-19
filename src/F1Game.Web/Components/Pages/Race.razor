@@ -1,0 +1,82 @@
+@page "/race/{RaceId:guid}"
+@layout BareLayout
+@inject GameApi Api
+@inject NavigationManager Nav
+
+@if (_room is { } r)
+{
+    <PageTitle>@r.TrackName · Race · F1 Track 3D</PageTitle>
+
+    <div class="race" id="race" data-code="@r.Code" data-race-id="@r.RaceId" data-slug="@r.TrackSlug" data-layout="@r.LayoutId"
+         data-hash="@r.MeshHash" data-laps="@r.LapCount" data-preset="@r.PhysicsPreset" data-phase="@r.Phase">
+        <canvas class="view"></canvas>
+
+        <div class="hud-top">
+            <div class="hud-box big"><b data-pos>–</b><span data-lap></span></div>
+            <div class="hud-box">
+                <dl>
+                    <dt>Lap</dt><dd data-time>–</dd>
+                    <dt>Last</dt><dd data-last>–</dd>
+                    <dt>Best</dt><dd data-best>–</dd>
+                    <dt>To leader</dt><dd data-gap>–</dd>
+                </dl>
+            </div>
+            <ol class="hud-box top5" data-top aria-label="Top five"></ol>
+            <canvas class="hud-box minimap" data-map aria-label="Track map"></canvas>
+        </div>
+        <div class="hud-speed"><b data-speed>0</b><span>km/h</span><i data-drs-flag>DRS</i></div>
+
+        <p class="hud-status" data-status>Loading…</p>
+        <p class="hud-countdown" data-countdown hidden></p>
+        <p class="hud-toast" data-toast hidden></p>
+        <p class="hud-net" data-net hidden>Connection lost, reconnecting…</p>
+        <div class="hud-finish" data-finish hidden>
+            <h2>Chequered flag</h2>
+            <p>The classification is ready.</p>
+            <a class="button" href="#">See the results</a>
+        </div>
+
+        <div class="hud-tools">
+            <button type="button" data-camera title="Camera (C)">Camera</button>
+            <button type="button" data-reset title="Back on track (R)">Reset</button>
+            <a class="button" href="/lobby/@r.Code" title="Leave the race">Leave</a>
+        </div>
+
+        <div class="touch" aria-hidden="true">
+            <div class="steer-zone" data-steer><span class="wheel" data-knob></span></div>
+            <div class="tilt-tools">
+                <button type="button" data-tilt aria-pressed="false">Tilt</button>
+                <button type="button" data-calibrate>Centre</button>
+                <button type="button" data-invert>Flip</button>
+            </div>
+            <div class="pedals">
+                <button type="button" class="drs" data-drs>DRS</button>
+                <button type="button" class="brake" data-brake>Brake</button>
+                <button type="button" class="gas" data-gas>Gas</button>
+            </div>
+        </div>
+
+        <div class="rotate">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><rect x="20" y="6" width="24" height="44" rx="4" /><path d="M10 40a24 24 0 0 0 30 18" /><path d="M36 54l5 4-4 5" /></svg>
+            <p>Turn your phone sideways to race.</p>
+            <button type="button" data-fullscreen>Full screen</button>
+        </div>
+        <noscript><p class="hud-status">The race needs JavaScript and WebGL.</p></noscript>
+    </div>
+
+    <script type="module" src="@Assets["game/race.js"]"></script>
+}
+
+@code {
+    [Parameter] public Guid RaceId { get; set; }
+    [CascadingParameter] private HttpContext Http { get; set; } = default!;
+    private RoomInfo? _room;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _room = await Api.RoomForRaceAsync(RaceId, Http.RequestAborted);
+        if (_room is not null && _room.RaceId == RaceId) return;
+        if (await Api.RaceAsync(RaceId, Http.RequestAborted) is not null) Nav.NavigateTo($"/results/{RaceId}");
+        else Nav.NotFound();
+    }
+}

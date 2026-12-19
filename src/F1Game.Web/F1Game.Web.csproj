@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\F1Game.Core\F1Game.Core.csproj" />
+  </ItemGroup>
+
+</Project>
