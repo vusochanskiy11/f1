@@ -12,7 +12,9 @@ using F1Game.Infrastructure;
 
 public sealed class Tracks
 {
-    public static readonly TrackLibrary Library = new(new CircuitCatalog(Path.Combine(AppContext.BaseDirectory, "circuits")));
+    public static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "circuits");
+    public static readonly Terrain Terrain = new(Folder);
+    public static readonly TrackLibrary Library = new(new CircuitCatalog(Folder), Terrain);
     public static TrackModel Newest(string slug) => Library.Find(slug, Library.Catalog.Find(slug)!.Layouts[^1].Id)!;
 
     public static IReadOnlyList<GridDriver> Drivers(int count) =>
@@ -65,9 +67,10 @@ public class TrackBuilderTests
         var a = Tracks.Newest("monza").Spec;
         var circuit = Tracks.Library.Catalog.Find("monza")!;
         var layout = Tracks.Library.Catalog.AlignedLayouts(circuit)[circuit.Layouts[^1].Id];
-        var outline = LayoutGeometry.Sample(layout.Layout.Path, 1500).Select(layout.Transform.Apply).ToList();
+        var outline = Outline.Sample(layout.Layout.Path, 1500).Select(layout.Transform.Apply).ToList();
         var length = Enumerable.Range(0, outline.Count).Sum(i => Math.Sqrt(Pt.Dist2(outline[i], outline[(i + 1) % outline.Count])));
-        var b = TrackBuilder.Build("monza", a.LayoutId, a.Name, a.Seasons, outline, circuit.LengthMetres!.Value / length, circuit.AltitudeMetres);
+        var b = TrackBuilder.Build("monza", a.LayoutId, a.Name, a.Seasons, outline, circuit.LengthMetres!.Value / length, circuit.AltitudeMetres,
+            Tracks.Terrain.For(circuit));
         Assert.Equal(a.Hash, b.Hash);
     }
 
@@ -80,12 +83,47 @@ public class TrackBuilderTests
     }
 
     [Fact]
-    public void A_bridge_leaves_a_gap_in_the_barriers_but_close_parallel_roads_share_one()
+    public void Suzuka_is_a_figure_of_eight_with_one_bridge()
     {
-        var suzuka = Tracks.Newest("suzuka");
-        Assert.Contains(suzuka.RunoffLeft, r => r < 0);
-        var monza = Tracks.Newest("monza");
-        Assert.DoesNotContain(monza.RunoffLeft.Concat(monza.RunoffRight), r => r < 0);
+        var t = Tracks.Newest("suzuka");
+        var bridge = Enumerable.Range(0, t.N).Select(i => t.Elevation[i] - t.Ground[i]).ToArray();
+        var (top, below) = Crossing(t);
+        Assert.InRange(t.Elevation[top] - t.Elevation[below], 7.5, 9);
+        // One raised stretch: the bridge and its ramps, not the whole lap.
+        Assert.InRange(bridge.Count(b => b > 0.3), 40, 160);
+        // Walls on the bridge, so nobody drives off it.
+        Assert.All(Enumerable.Range(0, t.N).Where(i => bridge[i] > 2), i => Assert.InRange(t.RunoffLeft[i], 0, 1.5));
+        // The drawing's two loops are joined into one lap of the real length, not doubled back on itself.
+        Assert.InRange(t.Length, 5500, 6000);
+        Assert.DoesNotContain(t.RunoffLeft.Concat(t.RunoffRight), r => r < 0);
+    }
+
+    /// <summary>The closest pair of points on the bridge and on the road under it.</summary>
+    internal static (int Top, int Below) Crossing(TrackModel t)
+    {
+        double D2(int a, int b) => (t.X[a] - t.X[b]) * (t.X[a] - t.X[b]) + (t.Z[a] - t.Z[b]) * (t.Z[a] - t.Z[b]);
+        return Enumerable.Range(0, t.N).Where(i => t.Elevation[i] - t.Ground[i] > 0.3)
+            .SelectMany(i => Enumerable.Range(0, t.N).Where(j => Math.Abs(t.Ahead(t.S[i], t.S[j])) > 300).Select(j => (i, j)))
+            .MinBy(p => D2(p.i, p.j));
+    }
+
+    [Fact]
+    public void The_old_Monza_crosses_the_banking_once()
+    {
+        var t = Tracks.Library.Find("monza", "monza-2")!;
+        var raised = Enumerable.Range(0, t.N).Count(i => t.Elevation[i] - t.Ground[i] > 0.3);
+        Assert.InRange(raised, 40, 160);
+    }
+
+    [Fact]
+    public void Real_hills_come_from_the_terrain()
+    {
+        var spa = Tracks.Newest("spa-francorchamps");
+        Assert.InRange(spa.Elevation.Max() - spa.Elevation.Min(), 60, 140);
+        // Smooth enough to drive: no slope steeper than about 1 in 5.
+        Assert.All(Enumerable.Range(0, spa.N), i => Assert.InRange(spa.SlopeAt(i), -0.2, 0.2));
+        var monaco = Tracks.Newest("monaco");
+        Assert.True(monaco.Elevation.Max() > 15, "Monaco climbs from the harbour to Casino Square.");
     }
 }
 
@@ -288,6 +326,39 @@ public class RaceTests
         Tracks.Run(sim, 70);
         Assert.True(human.Retired);
         Assert.Equal("Disconnected", sim.Classify().Single(c => c.Car == human).Status);
+    }
+
+    [Fact]
+    public void Cars_on_the_bridge_do_not_hit_cars_underneath()
+    {
+        var t = Tracks.Newest("suzuka");
+        var (top, below) = TrackBuilderTests.Crossing(t);
+        var sim = Tracks.Race(t, 2, 1);
+        Tracks.Run(sim, 5);
+        void Put(RaceCar car, int i)
+        {
+            car.State.X = t.X[i]; car.State.Z = t.Z[i]; car.State.Heading = Math.Atan2(t.Tz[i], t.Tx[i]);
+            car.State.Seg = i; car.State.S = t.S[i]; car.State.Offset = 0; car.State.VLong = car.State.VLat = 0;
+        }
+        Put(sim.Cars[0], top);
+        Put(sim.Cars[1], below);
+        var (x0, z0, x1, z1) = (sim.Cars[0].State.X, sim.Cars[0].State.Z, sim.Cars[1].State.X, sim.Cars[1].State.Z);
+        var gap = Math.Sqrt((x0 - x1) * (x0 - x1) + (z0 - z1) * (z0 - z1));
+        Assert.True(gap < 2, $"The two roads should cross here, but the cars are {gap:0.0} m apart.");
+        sim.Step();
+        // Neither car was shoved sideways by the other.
+        Assert.InRange(Math.Abs(sim.Cars[0].State.Offset), 0, 0.3);
+        Assert.InRange(Math.Abs(sim.Cars[1].State.Offset), 0, 0.3);
+    }
+
+    [Fact]
+    public void A_player_who_leaves_is_retired_at_once()
+    {
+        var sim = Tracks.Race(Tracks.Newest("monza"), 2, 3, "player-token-000001");
+        Tracks.Run(sim, 10);
+        sim.Withdraw(sim.Cars[0]);
+        Assert.True(sim.Cars[0].Retired);
+        Assert.Equal("Retired", sim.Classify().Single(c => c.Car == sim.Cars[0]).Status);
     }
 
     [Fact]

@@ -8,7 +8,9 @@ namespace F1Game.Core.Track;
 /// <summary>Turns a layout drawing into a drivable, evenly spaced, closed track with barriers and scenery.</summary>
 public static class TrackBuilder
 {
-    public const int Version = 1;
+    public const int Version = 2;
+    public const double BridgeHeight = 8;
+    public const double RampLength = 170;
     public const double HalfWidth = 6;
     public const double Spacing = 4;
     public const double MaxRunoff = 9;
@@ -17,7 +19,7 @@ public static class TrackBuilder
     /// <param name="outline">The layout drawing, sampled, in drawing units.</param>
     /// <param name="metresPerUnit">Scale that gives the real lap length.</param>
     public static TrackMeshSpec Build(string slug, string layoutId, string name, string seasons,
-        IReadOnlyList<Pt> outline, double metresPerUnit, int? altitude)
+        IReadOnlyList<Pt> outline, double metresPerUnit, int? altitude, IReadOnlyList<TerrainPoint>? terrain = null)
     {
         var points = outline.Select(p => new Pt(p.X * metresPerUnit, p.Y * metresPerUnit)).ToList();
         if (points.Count > 2 && Math.Sqrt(Pt.Dist2(points[0], points[^1])) < 1) points.RemoveAt(points.Count - 1);
@@ -37,7 +39,12 @@ public static class TrackBuilder
         // Build a provisional model for tangents, distances and curvature.
         var probe = new TrackModel(Draft(slug, layoutId, name, seasons, flat, new double[n], new double[n], [], [1, 2], [], [], [], altitude));
 
-        var (left, right) = Runoff(probe);
+        var ground = terrain is null ? null : Ground(probe, terrain);
+        var (bridge, crossings) = Bridges(probe, ground);
+        var (left, right) = Runoff(probe, bridge, crossings);
+        double[]? elevation = null;
+        if (ground is not null || bridge is not null)
+            elevation = Enumerable.Range(0, n).Select(i => Math.Round((ground?[i] ?? 0) + (bridge?[i] ?? 0), 2)).ToArray();
         var kerbs = Kerbs(probe);
         int[] sectors = [probe.IndexAt(probe.Length / 3), probe.IndexAt(probe.Length * 2 / 3)];
         var grid = Enumerable.Range(0, GridSlots).Select(i =>
@@ -46,23 +53,24 @@ public static class TrackBuilder
             return new GridSlotSpec(Math.Round(x, 2), Math.Round(z, 2), Math.Round(h, 4));
         }).ToArray();
 
-        var withRunoff = new TrackModel(Draft(slug, layoutId, name, seasons, flat, left, right, kerbs, sectors, grid, [], [], altitude));
+        var withRunoff = new TrackModel(Draft(slug, layoutId, name, seasons, flat, left, right, kerbs, sectors, grid, [], [], altitude, elevation));
         var decor = Decor(withRunoff, slug);
         var (bMin, bMax) = LayoutGeometry.Bounds(centre);
         double[] bounds = [bMin.X, bMin.Y, bMax.X, bMax.Y];
 
-        var draft = Draft(slug, layoutId, name, seasons, flat, left, right, kerbs, sectors, grid, decor, bounds, altitude);
+        var draft = Draft(slug, layoutId, name, seasons, flat, left, right, kerbs, sectors, grid, decor, bounds, altitude, elevation, ground);
         return draft with { LengthM = Math.Round(withRunoff.Length, 1), Hash = Hash(draft) };
     }
 
     private static TrackMeshSpec Draft(string slug, string layoutId, string name, string seasons, double[] centre,
-        double[] left, double[] right, int[][] kerbs, int[] sectors, GridSlotSpec[] grid, DecorSpec[] decor, double[] bounds, int? altitude) =>
-        new(Version, "", slug, layoutId, name, seasons, 0, HalfWidth, centre, left, right, kerbs, sectors, grid, decor, bounds, altitude);
+        double[] left, double[] right, int[][] kerbs, int[] sectors, GridSlotSpec[] grid, DecorSpec[] decor, double[] bounds, int? altitude,
+        double[]? elevation = null, double[]? ground = null) =>
+        new(Version, "", slug, layoutId, name, seasons, 0, HalfWidth, centre, left, right, kerbs, sectors, grid, decor, bounds, altitude, elevation, ground);
 
     private static string Hash(TrackMeshSpec spec)
     {
         var text = new StringBuilder().Append(spec.Version).Append('|').Append(spec.Slug).Append('|').Append(spec.LayoutId);
-        foreach (var v in spec.Center.Concat(spec.RunoffLeft).Concat(spec.RunoffRight)) text.Append(',').Append(v.ToString("R", CultureInfo.InvariantCulture));
+        foreach (var v in spec.Center.Concat(spec.RunoffLeft).Concat(spec.RunoffRight).Concat(spec.Elevation ?? [])) text.Append(',').Append(v.ToString("R", CultureInfo.InvariantCulture));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..12].ToLowerInvariant();
     }
 
@@ -130,12 +138,145 @@ public static class TrackBuilder
         }
     }
 
+    /// <summary>Where the track crosses itself: the road on the bridge, the one underneath, and how far each is covered.</summary>
+    private sealed record Crossing(int Up, int Down, double Flat, double Cover);
+
+    /// <summary>
+    /// Land height at each centreline point: the real terrain line is fitted onto the drawing, then each
+    /// point takes the height of the terrain points around it, smoothed so the road has no steps.
+    /// Null when the terrain does not fit the drawing (a layout the GeoJSON does not cover).
+    /// </summary>
+    private static double[]? Ground(TrackModel t, IReadOnlyList<TerrainPoint> terrain)
+    {
+        var n = t.N;
+        var geo = ResampleTerrain(terrain, 400);
+        var centre = Enumerable.Range(0, 400).Select(k => { var (x, z, _) = t.PointAt(t.Length * k / 400, 0); return new Pt(x, z); }).ToList();
+        var fit = LayoutGeometry.Align(geo.Select(g => new Pt(g.X, g.Y)).ToList(), centre);
+        var placed = geo.Select(g => (P: fit.Apply(new Pt(g.X, g.Y)), g.H)).ToList();
+
+        // Reject a poor fit: the terrain line must lie along the track.
+        var miss = placed.Average(g => Math.Sqrt(centre.Min(c => Pt.Dist2(c, g.P))));
+        if (miss > Math.Max(40, t.Length * 0.012)) return null;
+
+        var h = new double[n];
+        for (var i = 0; i < n; i++)
+        {
+            double sum = 0, weight = 0;
+            foreach (var (p, height) in placed.Select(g => (g.P, g.H)).OrderBy(g => Pt.Dist2(g.P, new Pt(t.X[i], t.Z[i]))).Take(4))
+            {
+                var w = 1 / (Math.Sqrt(Pt.Dist2(p, new Pt(t.X[i], t.Z[i]))) + 5);
+                sum += height * w;
+                weight += w;
+            }
+            h[i] = sum / weight;
+        }
+        for (var pass = 0; pass < 3; pass++)
+        {
+            var copy = (double[])h.Clone();
+            for (var i = 0; i < n; i++)
+            {
+                var s = 0.0;
+                for (var k = -10; k <= 10; k++) s += copy[(i + k + n) % n];
+                h[i] = s / 21;
+            }
+        }
+        var low = h.Min();
+        return h.Select(v => Math.Round(v - low, 2)).ToArray();
+    }
+
+    private static List<TerrainPoint> ResampleTerrain(IReadOnlyList<TerrainPoint> p, int count)
+    {
+        var total = 0.0;
+        var n = p.Count;
+        for (var i = 0; i < n; i++) total += Dist(p[i], p[(i + 1) % n]);
+        var result = new List<TerrainPoint>(count);
+        double walked = 0, next = 0, step = total / count;
+        for (var i = 0; i < n && result.Count < count; i++)
+        {
+            TerrainPoint a = p[i], b = p[(i + 1) % n];
+            var len = Dist(a, b);
+            while (len > 0 && walked + len > next && result.Count < count)
+            {
+                var u = (next - walked) / len;
+                result.Add(new(a.X + (b.X - a.X) * u, a.Y + (b.Y - a.Y) * u, a.H + (b.H - a.H) * u));
+                next += step;
+            }
+            walked += len;
+        }
+        return result;
+
+        static double Dist(TerrainPoint a, TerrainPoint b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+    }
+
+    /// <summary>
+    /// Finds where the track crosses itself and lifts one road onto a bridge with ramps either side,
+    /// enough to clear the other road by <see cref="BridgeHeight"/>; the other road passes underneath.
+    /// Returns the extra height of the bridge and ramps, over the ground.
+    /// </summary>
+    private static (double[]? Bridge, List<Crossing> Crossings) Bridges(TrackModel t, double[]? ground)
+    {
+        var n = t.N;
+        var exclude = 3 * (HalfWidth + MaxRunoff);
+        var cells = new SpatialGrid(t, 30);
+        var close = new List<(int I, int J, double D)>();
+        for (var i = 0; i < n; i++)
+            foreach (var j in cells.Near(t.X[i], t.Z[i], HalfWidth))
+            {
+                if (j <= i || Math.Abs(t.Ahead(t.S[i], t.S[j])) < exclude) continue;
+                var d = Math.Sqrt((t.X[j] - t.X[i]) * (t.X[j] - t.X[i]) + (t.Z[j] - t.Z[i]) * (t.Z[j] - t.Z[i]));
+                // Roads that overlap at an angle cross; overlapping side by side is a shared stretch, not a bridge.
+                var angle = Math.Abs(t.Tx[i] * t.Tz[j] - t.Tz[i] * t.Tx[j]);
+                if (d < HalfWidth * 0.8 && angle > 0.3) close.Add((i, j, d));
+            }
+
+        // Each group of overlapping points is one crossing; its closest pair marks the middle.
+        var crossings = new List<Crossing>();
+        var elevation = new double[n];
+        var used = new bool[close.Count];
+        for (var a = 0; a < close.Count; a++)
+        {
+            if (used[a]) continue;
+            var best = close[a];
+            for (var b = a; b < close.Count; b++)
+            {
+                if (used[b] || Math.Abs(t.Ahead(t.S[close[b].I], t.S[best.I])) > 80 || Math.Abs(t.Ahead(t.S[close[b].J], t.S[best.J])) > 80) continue;
+                used[b] = true;
+                if (close[b].D < best.D) best = close[b];
+            }
+            var sin = Math.Max(0.3, Math.Abs(t.Tx[best.I] * t.Tz[best.J] - t.Tz[best.I] * t.Tx[best.J]));
+            double G(int i) => ground?[i] ?? 0;
+            // The road that is already higher goes over; on level ground, the straighter one.
+            var higher = Math.Abs(G(best.I) - G(best.J)) > 3;
+            var (up, down) = higher ? (G(best.I) > G(best.J) ? (best.I, best.J) : (best.J, best.I))
+                : Bendiness(t, best.I) <= Bendiness(t, best.J) ? (best.I, best.J) : (best.J, best.I);
+            var lift = Math.Max(0, G(down) + BridgeHeight - G(up));
+            var flat = (HalfWidth + 2.5 + 3) / sin + 4;
+            crossings.Add(new(up, down, flat, (HalfWidth + 1.5 + 1) / sin + 6));
+            for (var k = 0; k < n; k++)
+            {
+                var d = Math.Abs(t.Ahead(t.S[up], t.S[k]));
+                var x = d <= flat ? 1 : 1 - (d - flat) / RampLength;
+                if (x <= 0) continue;
+                elevation[k] = Math.Max(elevation[k], lift * x * x * (3 - 2 * x));
+            }
+        }
+        return crossings.Count == 0 ? (null, crossings) : (elevation.Select(e => Math.Round(e, 2)).ToArray(), crossings);
+    }
+
+    private static double Bendiness(TrackModel t, int i)
+    {
+        var sum = 0.0;
+        for (var k = -30; k <= 30; k++) sum += Math.Abs(t.Curvature[(i + k + t.N) % t.N]);
+        return sum;
+    }
+
     /// <summary>
     /// Barrier distance per side: full run-off in open country, shared between two stretches of
-    /// track that run close together, none where the track crosses itself (a bridge, as at Suzuka).
+    /// track that run close together, close walls on a bridge and in the passage under it.
     /// </summary>
-    private static (double[] Left, double[] Right) Runoff(TrackModel t)
+    private static (double[] Left, double[] Right) Runoff(TrackModel t, double[]? elevation, List<Crossing> crossings)
     {
+        var elev = elevation ?? new double[t.N];
         var n = t.N;
         double[] left = new double[n], right = new double[n];
         Array.Fill(left, MaxRunoff);
@@ -147,7 +288,7 @@ public static class TrackBuilder
         {
             foreach (var j in cells.Near(t.X[i], t.Z[i], 2 * (HalfWidth + MaxRunoff) + 2))
             {
-                if (Math.Abs(t.Ahead(t.S[i], t.S[j])) < exclude) continue;
+                if (Math.Abs(t.Ahead(t.S[i], t.S[j])) < exclude || Math.Abs(elev[i] - elev[j]) > 3) continue;
                 double dx = t.X[j] - t.X[i], dz = t.Z[j] - t.Z[i];
                 var d = Math.Sqrt(dx * dx + dz * dz);
                 if (Crosses(t, i, j)) { crossing[i] = true; continue; }
@@ -171,6 +312,16 @@ public static class TrackBuilder
         {
             if (!crossing[i]) continue;
             for (var k = -6; k <= 6; k++) left[(i + k + n) % n] = right[(i + k + n) % n] = -1;
+        }
+        // Parapets along a raised road, and walls either side of the passage under a bridge.
+        for (var i = 0; i < n; i++)
+        {
+            var wall = elev[i] > 0.5 ? 1.5 : double.MaxValue;
+            foreach (var c in crossings)
+                if (Math.Abs(t.Ahead(t.S[c.Down], t.S[i])) <= c.Cover) wall = Math.Min(wall, 2);
+            if (wall == double.MaxValue) continue;
+            left[i] = left[i] < 0 ? wall : Math.Min(left[i], wall);
+            right[i] = right[i] < 0 ? wall : Math.Min(right[i], wall);
         }
         return (left.Select(v => v < 0 ? -1 : Math.Round(v, 1)).ToArray(), right.Select(v => v < 0 ? -1 : Math.Round(v, 1)).ToArray());
     }
@@ -267,7 +418,7 @@ public static class TrackBuilder
         {
             var i = t.IndexAt(s);
             var run = (side > 0 ? t.RunoffRight : t.RunoffLeft)[i];
-            if (run < 0) return;
+            if (run < 0 || t.Elevation[i] - t.Ground[i] > 0.5) return;
             var (x, z, h) = t.PointAt(s, side * (HalfWidth + run + 9));
             // A stand's rows rise to its left, so one on the right of the track is turned round to face it.
             var yaw = side > 0 ? h + Math.PI : h;

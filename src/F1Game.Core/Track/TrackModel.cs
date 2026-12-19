@@ -26,6 +26,10 @@ public sealed class TrackModel
     public double[] Tz { get; }
     public double[] RunoffLeft { get; }
     public double[] RunoffRight { get; }
+    /// <summary>Height of the road at each point, metres; zero except on bridges and their ramps.</summary>
+    public double[] Elevation { get; }
+    /// <summary>Height of the land at each point (below a bridge deck, the ground under it).</summary>
+    public double[] Ground { get; }
     /// <summary>Signed curvature at each point, 1/m; positive turns right.</summary>
     public double[] Curvature { get; }
     public double Length { get; }
@@ -65,6 +69,8 @@ public sealed class TrackModel
         HalfWidth = spec.HalfWidthM;
         RunoffLeft = spec.RunoffLeft;
         RunoffRight = spec.RunoffRight;
+        Elevation = spec.Elevation ?? new double[N];
+        Ground = spec.Ground ?? new double[N];
         Sector2S = S[spec.Sectors[0]];
         Sector3S = S[spec.Sectors[1]];
         Curvature = ComputeCurvature();
@@ -154,6 +160,18 @@ public sealed class TrackModel
     }
 
     public double CurvatureAt(double s) => Curvature[IndexAt(s)];
+
+    /// <summary>Rise per metre of segment <paramref name="seg"/>; positive is uphill.</summary>
+    public double SlopeAt(int seg) => SegLen[seg] > 0 ? (Elevation[(seg + 1) % N] - Elevation[seg]) / SegLen[seg] : 0;
+
+    /// <summary>Road height at a distance along the track.</summary>
+    public double ElevationAt(double s)
+    {
+        s = Wrap(s);
+        var i = IndexAt(s);
+        var t = SegLen[i] > 0 ? (s - S[i]) / SegLen[i] : 0;
+        return Elevation[i] + (Elevation[(i + 1) % N] - Elevation[i]) * t;
+    }
 
     /// <summary>Signed distance from <paramref name="from"/> forward to <paramref name="to"/>, in -L/2..L/2.</summary>
     public double Ahead(double from, double to)

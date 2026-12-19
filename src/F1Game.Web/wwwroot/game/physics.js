@@ -2,6 +2,7 @@
 export const DT = 1 / 60;
 export const KERB_WIDTH = 1.2;
 export const CAR_HALF_WIDTH = 1.0;
+export const GRAVITY = 9.81;
 
 export const PRESETS = {
     ArcadeSim: { maxDrive: 13, powerPerMass: 940, dragK: 0.0012, rolling: 0.15, brakeBase: 18, brakeAero: 0.004, gripBase: 16, gripAero: 0.0045, wheelbase: 3.6, steerMax: 0.38, steerFalloff: 25, yawOverGrip: 1.12 },
@@ -39,7 +40,8 @@ export function step(c, input, track, p, dragMul, skill) {
         const drive = throttle * Math.min(p.maxDrive, p.powerPerMass / Math.max(v, 5)) * (0.97 + 0.03 * skill);
         const drag = p.dragK * dragMul * v * v + p.rolling + rough;
         const braking = brake * (p.brakeBase + p.brakeAero * v * v) * surface;
-        v = Math.max(0, v + (drive - drag - braking) * DT);
+        const climb = GRAVITY * track.slopeAt(c.seg);
+        v = Math.max(0, v + (drive - drag - braking - climb) * DT);
     }
 
     const angle = steer * p.steerMax / (1 + speed / p.steerFalloff);

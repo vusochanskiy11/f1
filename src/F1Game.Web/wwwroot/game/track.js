@@ -32,6 +32,8 @@ export class TrackModel {
         this.halfWidth = spec.halfWidthM;
         this.runoffLeft = spec.runoffLeft;
         this.runoffRight = spec.runoffRight;
+        this.elevation = spec.elevation || new Float64Array(n);
+        this.ground = spec.ground || new Float64Array(n);
     }
 
     locate(x, z, hint) {
@@ -78,6 +80,17 @@ export class TrackModel {
             if (this.s[mid] <= s) lo = mid; else hi = mid - 1;
         }
         return lo;
+    }
+
+    /** Rise per metre of segment seg; positive is uphill. */
+    slopeAt(seg) { return this.segLen[seg] > 0 ? (this.elevation[(seg + 1) % this.n] - this.elevation[seg]) / this.segLen[seg] : 0; }
+
+    /** Road height at a distance along the track (hills, bridges and their ramps). */
+    elevationAt(s) {
+        s = this.wrap(s);
+        const i = this.indexAt(s);
+        const t = this.segLen[i] > 0 ? (s - this.s[i]) / this.segLen[i] : 0;
+        return this.elevation[i] + (this.elevation[(i + 1) % this.n] - this.elevation[i]) * t;
     }
 
     wrap(s) { return ((s % this.length) + this.length) % this.length; }

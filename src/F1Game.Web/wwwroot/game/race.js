@@ -5,7 +5,8 @@ import { loadMesh, clock } from '../js/common.js';
 import { TrackModel } from './track.js';
 import { PRESETS, DT, newCar, step } from './physics.js';
 import { RoomSocket, CarFlags, InputFlags, encodeInput } from './net.js';
-import { buildWorld, makeCar, poseCar } from './scene.js';
+import { buildWorld, makeCar, poseCar, ghostCar } from './scene.js';
+import { RaceAudio } from './audio.js';
 import { Controls } from './input.js';
 
 const root = document.getElementById('race');
@@ -35,6 +36,8 @@ let cameraMode = localStorage.getItem('f1game.camera') || 'chase';
 let finished = false, toastTimer = 0;
 const params = PRESETS[cfg.preset] || PRESETS.ArcadeSim;
 const controls = new Controls(root);
+const audio = new RaceAudio();
+let litCount = 0, wentGreen = false, lastDrs = false;
 
 async function init() {
     hud.status.textContent = 'Loading the track…';
@@ -82,6 +85,7 @@ async function init() {
                 onLap(m);
                 break;
             case 'finish':
+                if (!finished) audio.finish();
                 finished = true;
                 hud.finish.hidden = false;
                 hud.finish.querySelector('a').href = m.results;
@@ -115,7 +119,9 @@ function onSnapshot(snap) {
     for (const c of snap.cars) {
         const car = ensureCar(c.slot);
         car.latest = c;
-        car.buffer.push({ tick: snap.tick, x: c.x, z: c.z, heading: c.heading, vLong: c.vLong });
+        const s = c.progress * track.length;
+        car.buffer.push({ tick: snap.tick, x: c.x, z: c.z, heading: c.heading, vLong: c.vLong,
+            y: track.elevationAt(s), pitch: Math.atan(track.slopeAt(track.indexAt(s))) });
         if (car.buffer.length > 40) car.buffer.shift();
         if (c.slot === me.slot) mine(c);
     }
@@ -165,6 +171,7 @@ function onLap(m) {
         lapInfo.gap = m.gapToLeaderMs;
         lapInfo.start = m.tick;
         toast(`Lap ${m.lap}: ${clock(m.lapMs)}${m.pb ? ' · personal best' : ''}`);
+        audio.lap(m.pb);
     } else if (r && m.lap === Number(cfg.laps)) {
         toast(`${r.code} takes the flag`);
     }
@@ -192,13 +199,14 @@ function interpolated(car, at) {
             const t = (at - a.tick) / Math.max(1, c.tick - a.tick);
             let dh = c.heading - a.heading;
             if (dh > Math.PI) dh -= 2 * Math.PI; else if (dh < -Math.PI) dh += 2 * Math.PI;
-            return { x: a.x + (c.x - a.x) * t, z: a.z + (c.z - a.z) * t, heading: a.heading + dh * t, vLong: a.vLong + (c.vLong - a.vLong) * t };
+            return { x: a.x + (c.x - a.x) * t, z: a.z + (c.z - a.z) * t, heading: a.heading + dh * t, vLong: a.vLong + (c.vLong - a.vLong) * t,
+                y: a.y + (c.y - a.y) * t, pitch: a.pitch + (c.pitch - a.pitch) * t };
         }
     }
     // Short gap in the stream: carry on along the last heading for up to a quarter of a second.
     const last = b[b.length - 1];
     const ahead = Math.min(at - last.tick, 15) / TICK;
-    return { x: last.x + Math.cos(last.heading) * last.vLong * ahead, z: last.z + Math.sin(last.heading) * last.vLong * ahead, heading: last.heading, vLong: last.vLong };
+    return { x: last.x + Math.cos(last.heading) * last.vLong * ahead, z: last.z + Math.sin(last.heading) * last.vLong * ahead, heading: last.heading, vLong: last.vLong, y: last.y, pitch: last.pitch };
 }
 
 let previous = performance.now(), hudTimer = 0;
@@ -230,7 +238,12 @@ function frame(now) {
                 if (pending.length > 120) pending.shift();
                 window.__race.socket.sendBinary(encodeInput(held.seq, lastSnap.tick, held.steer, held.throttle, held.brake, flags));
             }
+            const before = predicted.vLong;
             step(predicted, held, track, params, serverDrs ? 0.75 : 1, 1);
+            const bump = collide(predicted);
+            const lost = before - predicted.vLong;
+            if (bump > 1.5) audio.impact(bump);
+            else if (predicted.hitWall && lost > 1) audio.impact(lost * 3);
             localTicks++;
             accumulator -= DT;
         }
@@ -243,25 +256,31 @@ function frame(now) {
     for (const [slot, car] of cars) {
         let pose;
         if (slot === me.slot && predicting && predicted) {
-            pose = { x: predicted.x + visual.x, z: predicted.z + visual.z, heading: predicted.heading + visual.h, vLong: predicted.vLong, steer: held.steer };
+            pose = { x: predicted.x + visual.x, z: predicted.z + visual.z, heading: predicted.heading + visual.h, vLong: predicted.vLong, steer: held.steer,
+                y: track.elevationAt(predicted.s), pitch: Math.atan(track.slopeAt(predicted.seg)) };
         } else {
             pose = slot === me.slot ? (car.buffer[car.buffer.length - 1] || null) : interpolated(car, renderTick);
             if (pose) pose = { ...pose, steer: 0 };
         }
         if (!pose) continue;
-        const ghost = car.latest && (car.latest.flags & CarFlags.Ghost) && phase === 'Racing';
-        car.mesh.userData.body.transparent = !!ghost;
-        car.mesh.userData.body.opacity = ghost ? 0.55 : 1;
+        const ghost = !!(car.latest && (car.latest.flags & CarFlags.Ghost) && phase === 'Racing');
+        if (car.ghost !== ghost) { ghostCar(car.mesh, ghost); car.ghost = ghost; }
+        // A retired car is taken off the track.
+        car.mesh.visible = !(car.latest && car.latest.flags & CarFlags.Dnf);
         car.mesh.userData.tag.visible = slot !== me.slot;
-        poseCar(car.mesh, pose.x, pose.z, pose.heading, pose.vLong, pose.steer, dt);
+        poseCar(car.mesh, pose.x, pose.z, pose.heading, pose.vLong, pose.steer, dt, pose.y || 0, pose.pitch || 0);
         car.pose = pose;
         if (slot === me.slot) focus = pose;
     }
-    if (!focus || me.spectator) {
+    // Watching the leader: as a spectator, or after retiring.
+    if (!focus || me.spectator || cars.get(me.slot)?.latest?.flags & CarFlags.Dnf) {
         const leader = [...cars.values()].filter(c => c.latest).sort((a, b) => a.latest.rank - b.latest.rank)[0];
         focus = leader?.pose || focus;
     }
+    // The name tag of the car the camera follows would fill the screen.
+    for (const [slot, c] of cars) c.mesh.userData.tag.visible = slot !== me.slot && c.pose !== focus;
     if (focus) moveCamera(focus, dt);
+    sound(focus, input, dt);
     lights(renderTick + INTERP_TICKS);
     renderer.render(world.scene, camera);
 
@@ -275,19 +294,20 @@ function moveCamera(p, dt) {
     const fx = Math.cos(p.heading), fz = Math.sin(p.heading);
     let pos, look;
     if (cameraMode === 'tcam') {
-        pos = new THREE.Vector3(p.x + fx * 0.2, 1.35, p.z + fz * 0.2);
-        look = new THREE.Vector3(p.x + fx * 20, 0.9, p.z + fz * 20);
+        const y = p.y || 0, ahead = track.elevationAt((predicted?.s ?? 0) + 20) - y;
+        pos = new THREE.Vector3(p.x + fx * 0.2, y + 1.35, p.z + fz * 0.2);
+        look = new THREE.Vector3(p.x + fx * 20, y + 0.9 + (cameraMode === 'tcam' && predicted ? ahead : 0), p.z + fz * 20);
         camPos.copy(pos);
         camLook.copy(look);
     } else if (cameraMode === 'tv') {
-        pos = new THREE.Vector3(p.x - fx * 26, 22, p.z - fz * 26);
-        look = new THREE.Vector3(p.x + fx * 10, 0, p.z + fz * 10);
+        pos = new THREE.Vector3(p.x - fx * 26, (p.y || 0) + 22, p.z - fz * 26);
+        look = new THREE.Vector3(p.x + fx * 10, p.y || 0, p.z + fz * 10);
         const k = 1 - Math.exp(-dt * 3);
         camPos.lerp(pos, camPos.lengthSq() ? k : 1);
         camLook.lerp(look, camLook.lengthSq() ? k : 1);
     } else {
-        pos = new THREE.Vector3(p.x - fx * 8.5, 3.1, p.z - fz * 8.5);
-        look = new THREE.Vector3(p.x + fx * 6, 1.1, p.z + fz * 6);
+        pos = new THREE.Vector3(p.x - fx * 8.5, (p.y || 0) + 3.1, p.z - fz * 8.5);
+        look = new THREE.Vector3(p.x + fx * 6, (p.y || 0) + 1.1, p.z + fz * 6);
         const k = 1 - Math.exp(-dt * 7);
         camPos.lerp(pos, camPos.lengthSq() ? k : 1);
         camLook.lerp(look, camLook.lengthSq() ? 1 - Math.exp(-dt * 12) : 1);
@@ -305,6 +325,9 @@ function lights(tick) {
     const toGo = (goTick - tick) / TICK;
     const on = phase === 'Countdown' ? Math.max(0, Math.min(5, Math.floor((4 - toGo) / 0.8) + 1)) : 0;
     world.lights.forEach((l, i) => l.material.color.set(i < on ? '#ff1a10' : '#330000'));
+    if (on > litCount) audio.light();
+    litCount = on;
+    if (phase === 'Racing' && toGo <= 0 && !wentGreen && tick - goTick < TICK) { wentGreen = true; audio.go(); }
     hud.countdown.hidden = !showCount;
     if (showCount) hud.countdown.textContent = toGo > 0 ? String(Math.ceil(toGo)) : 'GO';
 }
@@ -328,6 +351,7 @@ function updateHud(focus) {
     hud.gap.textContent = lapInfo.gap == null ? '–' : lapInfo.gap === 0 ? 'Leader' : `+${(lapInfo.gap / 1000).toFixed(3)}`;
     hud.speed.textContent = focus ? Math.round(Math.abs(focus.vLong) * 3.6) : 0;
     hud.drs.classList.toggle('on', serverDrs);
+    if (serverDrs !== lastDrs) { audio.drs(serverDrs); lastDrs = serverDrs; }
     hud.net.hidden = finished || performance.now() - lastSnap.at < 1500 || phase === 'Loading' || !lastSnap.at;
 
     const order = [...cars.entries()].filter(([, c]) => c.latest).sort((a, b) => a[1].latest.rank - b[1].latest.rank);
@@ -379,7 +403,7 @@ function drawMapBase() {
 
 function drawMapCars() {
     const canvas = hud.map, c = canvas.getContext('2d');
-    if (!mapBase?.image) return;
+    if (!mapBase?.image || !mapBase.image.width || !canvas.width) return;
     c.clearRect(0, 0, canvas.width, canvas.height);
     c.drawImage(mapBase.image, 0, 0);
     const ratio = devicePixelRatio || 1;
@@ -391,6 +415,78 @@ function drawMapCars() {
         c.fill();
         if (slot === me.slot) { c.strokeStyle = '#fff'; c.lineWidth = 2 * ratio; c.stroke(); }
     }
+}
+
+/**
+ * Our car against the other cars as drawn: two circles per car, like the server. Pushes our car out and
+ * takes away the speed towards the other car, so contact feels solid before the server's answer arrives.
+ * Returns the closing speed, for the crash sound.
+ */
+function collide(c) {
+    if (phase !== 'Racing' || myFlags & (CarFlags.Ghost | CarFlags.Finished)) return 0;
+    const radius = 1.05, half = 1.3, y = track.elevationAt(c.s);
+    let hit = 0, moved = false;
+    for (const [slot, car] of cars) {
+        const o = car.pose;
+        if (slot === me.slot || !o || !car.latest || car.latest.flags & (CarFlags.Ghost | CarFlags.Dnf)) continue;
+        if (Math.abs((o.y || 0) - y) > 2.5 || (o.x - c.x) ** 2 + (o.z - c.z) ** 2 > 49) continue;
+        for (const ia of [-1, 1]) for (const ib of [-1, 1]) {
+            const ax = c.x + Math.cos(c.heading) * half * ia, az = c.z + Math.sin(c.heading) * half * ia;
+            const bx = o.x + Math.cos(o.heading) * half * ib, bz = o.z + Math.sin(o.heading) * half * ib;
+            const dx = bx - ax, dz = bz - az, d = Math.hypot(dx, dz);
+            if (d >= 2 * radius || d < 1e-6) continue;
+            const nx = dx / d, nz = dz / d, push = 2 * radius - d;
+            c.x -= nx * push; c.z -= nz * push;
+            moved = true;
+            const fx = Math.cos(c.heading), fz = Math.sin(c.heading);
+            let wx = c.vLong * fx - c.vLat * fz, wz = c.vLong * fz + c.vLat * fx;
+            const closing = (wx - Math.cos(o.heading) * o.vLong) * nx + (wz - Math.sin(o.heading) * o.vLong) * nz;
+            if (closing > 0) {
+                wx -= nx * closing * 0.65;
+                wz -= nz * closing * 0.65;
+                c.vLong = wx * fx + wz * fz;
+                c.vLat = -wx * fz + wz * fx;
+                hit = Math.max(hit, closing);
+            }
+        }
+    }
+    if (moved) {
+        const pos = track.locate(c.x, c.z, c.seg);
+        c.seg = pos.seg; c.s = pos.s; c.offset = pos.offset;
+    }
+    return hit;
+}
+
+function sound(focus, input, dt) {
+    if (!focus) return;
+    const own = predicting && predicted;
+    const edge = own ? Math.abs(predicted.offset) - track.halfWidth : -1;
+    let near = null;
+    for (const [slot, car] of cars) {
+        if (!car.pose || car.pose === focus || slot === me.slot || !car.mesh.visible) continue;
+        const d = Math.hypot(car.pose.x - focus.x, car.pose.z - focus.z);
+        if (!near || d < near.distance) near = { distance: d, speed: Math.abs(car.pose.vLong || 0) };
+    }
+    audio.update({
+        speed: focus.vLong || 0,
+        throttle: own ? held.throttle : 0.6,
+        brake: own ? held.brake : 0,
+        slide: own ? Math.abs(predicted.vLat) : 0,
+        surface: edge > 1.2 ? 'grass' : edge > 0 ? 'kerb' : 'track',
+        active: phase === 'Racing' || phase === 'Countdown'
+    }, near, dt);
+}
+
+function leave() {
+    window.__race?.socket?.send({ t: 'leave' });
+    setTimeout(() => { location.href = `/tracks/${cfg.slug}`; }, 150);
+}
+
+function toggleSound() {
+    const on = audio.toggle();
+    const b = root.querySelector('[data-sound]');
+    b.setAttribute('aria-pressed', String(on));
+    b.textContent = on ? 'Sound' : 'Muted';
 }
 
 function resize() {
@@ -409,6 +505,13 @@ root.querySelector('[data-fullscreen]')?.addEventListener('click', async () => {
     } catch { /* Not supported (iOS Safari): the rotate hint stays until the phone is turned. */ }
 });
 root.querySelector('[data-calibrate]')?.addEventListener('click', () => controls.calibrateTilt());
+root.querySelector('[data-leave]')?.addEventListener('click', leave);
+root.querySelector('[data-sound]')?.addEventListener('click', toggleSound);
+addEventListener('keydown', e => { if (e.code === 'KeyM' && !(e.target instanceof HTMLInputElement)) toggleSound(); });
+{
+    const b = root.querySelector('[data-sound]');
+    if (b && !audio.enabled) { b.textContent = 'Muted'; b.setAttribute('aria-pressed', 'false'); }
+}
 root.querySelector('[data-invert]')?.addEventListener('click', () => controls.invertTilt());
 
 init().catch(e => {

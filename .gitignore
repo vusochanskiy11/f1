@@ -58,3 +58,6 @@ nunit-*.xml
 
 # Downloaded race data
 App_Data/
+
+# Terrain download in progress (tools/fetch_elevation.py)
+*.partial.json

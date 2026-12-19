@@ -324,6 +324,14 @@ public sealed class RaceSimulation
     public bool IsGhost(RaceCar car) =>
         car.Retired || car.Finished || car.LagGhost || Tick < car.GhostUntil || Phase != RacePhase.Racing || Tick - GoTick < StartGhostTicks;
 
+    /// <summary>A player left the race: the car is parked and classified as retired.</summary>
+    public void Withdraw(RaceCar car)
+    {
+        if (car.Finished || car.Retired) return;
+        car.Retire("Retired");
+        car.State.VLong = car.State.VLat = 0;
+    }
+
     private void Contacts(uint tick)
     {
         const double radius = 1.05, half = 1.3;
@@ -337,6 +345,8 @@ public sealed class RaceSimulation
                 if (IsGhost(cb)) continue;
                 double dx0 = cb.State.X - ca.State.X, dz0 = cb.State.Z - ca.State.Z;
                 if (dx0 * dx0 + dz0 * dz0 > 49) continue;
+                // One on a bridge, one underneath.
+                if (Math.Abs(Track.ElevationAt(ca.State.S) - Track.ElevationAt(cb.State.S)) > 2.5) continue;
                 for (var ia = -1; ia <= 1; ia += 2)
                 for (var ib = -1; ib <= 1; ib += 2)
                 {

@@ -46,6 +46,7 @@ public static class CarPhysics
     public const double Dt = 1.0 / 60;
     public const double KerbWidth = 1.2;
     public const double CarHalfWidth = 1.0;
+    public const double Gravity = 9.81;
 
     /// <param name="dragMul">Below 1 in a slipstream or with DRS open.</param>
     /// <param name="skill">Grip and power factor; 1 for humans, a little less for slower bots.</param>
@@ -80,7 +81,8 @@ public static class CarPhysics
             var drive = throttle * Math.Min(p.MaxDrive, p.PowerPerMass / Math.Max(v, 5)) * (0.97 + 0.03 * skill);
             var drag = p.DragK * dragMul * v * v + p.Rolling + rough;
             var braking = brake * (p.BrakeBase + p.BrakeAero * v * v) * surface;
-            v = Math.Max(0, v + (drive - drag - braking) * Dt);
+            var climb = Gravity * track.SlopeAt(c.Seg);
+            v = Math.Max(0, v + (drive - drag - braking - climb) * Dt);
         }
 
         // Steering: kinematic yaw, capped a little above what the tyres can hold, so the limit slides gently.

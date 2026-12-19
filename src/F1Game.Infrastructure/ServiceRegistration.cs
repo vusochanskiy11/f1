@@ -28,7 +28,8 @@ public static class ServiceRegistration
         }).AddHttpMessageHandler(sp => new RateLimitedHandler(sp.GetRequiredService<ApiLimiters>().Jolpica, sp.GetRequiredService<ApiLimiters>()));
 
         services.AddSingleton(_ => new CircuitCatalog(circuitsFolder));
-        services.AddSingleton<TrackLibrary>();
+        services.AddSingleton(_ => new Terrain(circuitsFolder));
+        services.AddSingleton(sp => new TrackLibrary(sp.GetRequiredService<CircuitCatalog>(), sp.GetRequiredService<Terrain>()));
         services.AddSingleton<ResultStore>();
         return services;
     }

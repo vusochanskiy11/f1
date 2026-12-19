@@ -20,7 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="..\..\src\F1Compare.Web\wwwroot\circuits\**" LinkBase="circuits" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\src\F1Compare.Web\wwwroot\circuits\**" Exclude="..\..\src\F1Compare.Web\wwwroot\circuits\*.partial.json" LinkBase="circuits" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

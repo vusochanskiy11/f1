@@ -6,7 +6,7 @@ using F1Game.Core.Track;
 namespace F1Game.Infrastructure;
 
 /// <summary>Builds and keeps the 3D track for each circuit layout.</summary>
-public sealed class TrackLibrary(CircuitCatalog catalog)
+public sealed class TrackLibrary(CircuitCatalog catalog, Terrain? terrain = null)
 {
     private const double DefaultLength = 5000;
     private readonly ConcurrentDictionary<string, Lazy<TrackModel>> _tracks = new();
@@ -26,13 +26,14 @@ public sealed class TrackLibrary(CircuitCatalog catalog)
         var newest = circuit.Layouts[^1];
 
         // Older layouts are already in the newest layout's frame, so one scale fits them all.
-        var newestLength = Perimeter(LayoutGeometry.Sample(newest.Path, 1500));
+        var newestLength = Perimeter(Outline.Sample(newest.Path, 1500));
         var metresPerUnit = (circuit.LengthMetres ?? DefaultLength) / newestLength;
-        var outline = LayoutGeometry.Sample(layout.Layout.Path, 1500).Select(layout.Transform.Apply).ToList();
+        var outline = Outline.Sample(layout.Layout.Path, 1500).Select(layout.Transform.Apply).ToList();
         var length = Perimeter(outline) * metresPerUnit;
         metresPerUnit *= Math.Clamp(length, 1500, 26000) / length;
 
-        var spec = TrackBuilder.Build(circuit.Slug, layoutId, circuit.Name, layout.Layout.SeasonsText, outline, metresPerUnit, circuit.AltitudeMetres);
+        var spec = TrackBuilder.Build(circuit.Slug, layoutId, circuit.Name, layout.Layout.SeasonsText, outline, metresPerUnit, circuit.AltitudeMetres,
+            terrain?.For(circuit));
         return new TrackModel(spec);
     }
 

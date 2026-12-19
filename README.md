@@ -69,7 +69,7 @@ dotnet run --project src/F1Game.Web
 Open http://localhost:5070. The API listens on http://localhost:5071 and keeps results in
 `src/F1Game.Api/App_Data/f1game.db` (delete it at any time; there are no migrations).
 
-Drive with the arrow keys or WASD, Space or Shift for DRS, R to reset onto the track, C to change camera. A gamepad
+Drive with the arrow keys or WASD, Space or Shift for DRS, R to reset onto the track, C to change camera, M to mute. A gamepad
 works too. On a phone the game needs landscape: a wheel and pedals appear on screen, and Tilt steers with the phone
 (use Flip if it steers the wrong way).
 
@@ -117,9 +117,11 @@ Rooms live in memory, so run one API instance.
 
 ### Limits
 
-- Tracks are flat: the drawings have no elevation. There is no pit lane.
+- Hills come from real terrain (a 90 m grid, smoothed) for the 40 venues in the GeoJSON set; the rest are flat.
+  Where a lap crosses itself (Suzuka, the old Monza with the banking) one road goes over a bridge.
+  `python tools/fetch_elevation.py` refreshes the heights. There is no pit lane.
 - The race runs in the direction the drawing was made, which for a few circuits may be the wrong way round.
-- Cars are simple shapes built in code, not licensed models.
+- Cars are shapes built in code, not licensed models; sounds are synthesised in the browser, not recordings.
 
 ## Credits
 
@@ -128,6 +130,7 @@ Rooms live in memory, so run one API instance.
 - Track drawings: [julesr0y/f1-circuits-svg](https://github.com/julesr0y/f1-circuits-svg), CC BY 4.0
 - Track lengths and altitudes: [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits), MIT
 - 3D engine: [three.js](https://threejs.org), MIT
+- Terrain heights: [Open-Meteo](https://open-meteo.com) elevation API, Copernicus DEM GLO-90, CC BY 4.0
 - Typeface: [Archivo](https://github.com/Omnibus-Type/Archivo), SIL Open Font License
 
 Licence texts sit next to the bundled files in `wwwroot`. This is an unofficial fan project, not associated with Formula 1 or the FIA.

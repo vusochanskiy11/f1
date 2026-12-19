@@ -175,6 +175,8 @@ public sealed class Room
                     {
                         player.Slot = slot;
                         player.Ready = false;
+                        // Tell the browser its new seat; the roster alone does not say which one is yours.
+                        Welcome(conn, player);
                     }
                     break;
                 case "loaded":
@@ -203,6 +205,10 @@ public sealed class Room
                         car.Inputs.Clear();
                     }
                     conn.NeedsFullSnapshot = true;
+                    break;
+                case "leave" when Phase is RacePhase.Loading or RacePhase.Countdown or RacePhase.Racing:
+                    player.InRace = false;
+                    if (_sim?.Cars.FirstOrDefault(c => c.PlayerToken == player.Token) is { } quitting) _sim.Withdraw(quitting);
                     break;
                 case "rematch" when Phase == RacePhase.Finished && host:
                     Rematch();
